@@ -718,17 +718,29 @@ def test_three_component_gate_strong_candidate_promoted_by_gemini_knowledge(tmp_
     assert f["components"] == ["contradiction", "benefit_or_motive"]
     assert f["state"] == "STRONG_CANDIDATE"
 
-    # Now inject a verified Gemini admission signal naming p-002 and rerun S7 -> promoted to READY_FOR_REVIEW
-    db = open_db("practice")
-    try:
-        db.query(
-            "INSERT INTO message_signals VALUES ('doc-po95', 'E95', 0, 'admission', 'I set 5 day terms myself', "
-            "['Bob Controller (p-002)'], 'test-model')"
-        )
-    finally:
-        db.close()
-    run_pipeline("practice", ("S7",), cfg=cfg)
-    f2 = query("SELECT components, state FROM findings WHERE finding_id = 'counterparty:shadow agency|p-002'")[0]
+    def signal_from(sender_id, sender_name, named):
+        db = open_db("practice")
+        try:
+            db.query("TRUNCATE TABLE message_signals")
+            db.query("TRUNCATE TABLE doc_messages")
+            db.query(
+                f"INSERT INTO doc_messages VALUES ('doc-po95', 'E95', 0, '{sender_name} ({sender_id})', '{sender_id}', "
+                "'Ann Clerk (p-001)', 'p-001', '2025-05-09', 'terms', 'I set 5 day terms myself')"
+            )
+            db.query(
+                "INSERT INTO message_signals VALUES ('doc-po95', 'E95', 0, 'admission', 'I set 5 day terms myself', "
+                f"['{named}'], 'test-model')"
+            )
+        finally:
+            db.close()
+        run_pipeline("practice", ("S7",), cfg=cfg)
+        return query("SELECT components, state FROM findings WHERE finding_id = 'counterparty:shadow agency|p-002'")[0]
+
+    # A message written by someone else that names p-002 is hearsay: nothing is attributed to p-002
+    f1 = signal_from("p-001", "Ann Clerk", "Bob Controller (p-002)")
+    assert f1["components"] == ["contradiction", "benefit_or_motive"] and f1["state"] == "STRONG_CANDIDATE"
+    # The same admission written by p-002 is evidence about p-002 -> knowledge -> READY_FOR_REVIEW
+    f2 = signal_from("p-002", "Bob Controller", "Bob Controller (p-002)")
     assert f2["components"] == ["contradiction", "benefit_or_motive", "knowledge"]
     assert f2["state"] == "READY_FOR_REVIEW"
 
@@ -1083,3 +1095,64 @@ def test_run_loop_live_end_to_end_via_pbc_gateway(tmp_path, monkeypatch):
     assert summary["stop_reason"] == "budget_cap"
     assert len(sent_batches) == 4  # 4 unique entries bought 1 per call, downloaded, parsed in S6, verified in S7!
     assert (case / "state" / "pbc.jsonl").is_file()
+
+
+def test_correspondence_alone_never_opens_the_gate(tmp_path, monkeypatch):
+    """No documentary contradiction (PO and invoice terms agree). The writer's own admission gives knowledge only:
+    it may not stand in for the contradiction, and so it cannot carry anyone to READY_FOR_REVIEW by itself."""
+    monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
+    case = tmp_path / "practice"
+    (case / "raw").mkdir(parents=True)
+    # Single flagged wire to unregistered payee, requested by p-002 with short PO terms (contradiction + benefit, 1 entry -> no repeat knowledge yet)
+    ledger = (
+        "Entry number,Line,Line ID,Parent line ID,Posting date,Source,Document number,Memo,Account,Debit,Credit,"
+        "Preparer,Approver,Status,Company,Company code,Preparer ID,Approver ID\n"
+        "E95,1,L-951,L-951,05/10/2025,General,E95,Wire payment - Shadow Agency per agreement,OFFICE 001,1500.00,,"
+        "Ann Clerk,Bob Controller,posted,Example Co,EX1,p-001,p-002\n"
+        "E95,2,L-952,L-952,05/10/2025,General,E95,Wire payment - Shadow Agency per agreement,CASH 001,,1500.00,"
+        "Ann Clerk,Bob Controller,posted,Example Co,EX1,p-001,p-002\n"
+    )
+    with gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        dst.write(ledger.encode("utf-8"))
+    shutil.copytree(S2 / "records", case / "records")
+    (case / "state").mkdir()
+    (case / "documents").mkdir()
+    (case / "state" / "pbc.jsonl").write_text(
+        json.dumps({"entry_ids": ["E95"], "units": 1, "documents": [
+            {"document_id": "doc-po95", "filename": "purchase_order-95.html", "content_type": "text/html"},
+            {"document_id": "doc-inv95", "filename": "supplier_invoice-95.html", "content_type": "text/html"},
+        ], "unavailable": []}) + "\n",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-po95__purchase_order-95.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Requested by</div><div class='vl'>Bob Controller (p-002)</div></div>"
+        "<div class='cell'><div class='lb'>Payment terms</div><div class='vl'>30 days</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-inv95__supplier_invoice-95.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Payment terms</div><div class='vl'>30 days</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    cfg = load_case_config("practice", S2 / "case.toml")
+    run_pipeline("practice", cfg=cfg)
+    db = open_db("practice")
+    try:
+        db.query(
+            "INSERT INTO doc_messages VALUES ('doc-po95', 'E95', 0, 'Bob Controller (p-002)', 'p-002', 'Ann Clerk (p-001)', "
+            "'p-001', '2025-05-09', 'terms', 'I set these terms myself and kept it quiet')"
+        )
+        for label in ("admission", "concealment", "personal_benefit"):
+            db.query(f"INSERT INTO message_signals VALUES ('doc-po95', 'E95', 0, '{label}', 'I set these terms myself', "
+                     "['Bob Controller (p-002)'], 'test-model')")
+    finally:
+        db.close()
+    run_pipeline("practice", ("S7",), cfg=cfg)
+    found = query("SELECT components, state FROM findings WHERE finding_id = 'counterparty:shadow agency|p-002'")
+    assert found, "p-002 should still be a finding (the requester of the wire)"
+    assert "contradiction" not in found[0]["components"]
+    assert found[0]["state"] != "READY_FOR_REVIEW"

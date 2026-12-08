@@ -55,7 +55,9 @@ def test_send_posts_the_payload_and_logs_the_answer(case):
     assert request.headers["Authorization"] == "Bearer secret-test-token"
     assert json.loads(request.content) == PAYLOAD
     logged = Accuser("practice", SETTINGS).log()
-    assert [(e["payload"]["employee_id"], e["http_status"], e["run_id"]) for e in logged] == [("p-005", 200, "r1")]
+    assert [e["state"] for e in logged] == ["sending", "answered"]  # the intent is on disk before the POST
+    assert [(e["payload"]["employee_id"], e["http_status"], e["run_id"]) for e in logged[1:]] == [("p-005", 200, "r1")]
+    assert request.headers["Idempotency-Key"] == logged[0]["attempt_id"] == logged[1]["attempt_id"]
     assert "secret-test-token" not in (case / "practice" / "state" / "accusations.jsonl").read_text()
 
 
@@ -83,7 +85,7 @@ def test_api_rejection_is_logged_and_raised(case):
     transport, _ = api(422, {"code": "DOCUMENTS_NOT_HELD", "message": "not yours"})
     with pytest.raises(AccusationError, match="422"):
         Accuser("practice", SETTINGS, transport=transport).send(PAYLOAD, staff=STAFF)
-    [entry] = Accuser("practice", SETTINGS).log()
+    [_, entry] = Accuser("practice", SETTINGS).log()
     assert entry["http_status"] == 422 and entry["answer"]["code"] == "DOCUMENTS_NOT_HELD"
     # a rejected accusation does not block a corrected retry
     ok, _ = api()
@@ -103,3 +105,75 @@ def test_feedback_maps_people_by_id_employee_number_or_name(case):
     transport = httpx.MockTransport(lambda r: httpx.Response(200, json=accusations))
     assert fetch("practice", SETTINGS, transport=transport) == accusations
     assert load("practice") == accusations
+
+
+def test_lost_answer_is_never_resent_blindly(case):
+    """A read timeout after the request left: logged `unknown`, not retried; the next send asks the server first."""
+    posts, gets = [], []
+
+    def timeout_then_listed(request):
+        if request.method == "POST":
+            posts.append(request)
+            raise httpx.ReadTimeout("no answer", request=request)
+        gets.append(request)
+        return httpx.Response(200, json=[{"name": "Dana Payee", "employee_id": "p-005", "correct": True}])
+
+    accuser = Accuser("practice", SETTINGS, transport=httpx.MockTransport(timeout_then_listed))
+    with pytest.raises(AccusationError, match="ReadTimeout"):
+        accuser.send(PAYLOAD, staff=STAFF)
+    assert len(posts) == 1 and accuser.log()[-1]["state"] == "unknown"
+    with pytest.raises(AccusationError, match="already accused"):
+        accuser.send(PAYLOAD, staff=STAFF)
+    assert len(posts) == 1 and len(gets) == 1  # the server listed it: recorded as sent, no second POST
+    assert accuser.already_sent("p-005")["answer"]["resolved_from"].startswith("GET")
+
+
+def test_lost_answer_not_on_the_server_is_sent_once_more(case):
+    calls = []
+
+    def handler(request):
+        calls.append(request.method)
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
+        if calls.count("POST") == 1:
+            return httpx.Response(502, json={})
+        return httpx.Response(200, json={"recorded": True, "correct": True})
+
+    accuser = Accuser("practice", SETTINGS, transport=httpx.MockTransport(handler))
+    with pytest.raises(AccusationError, match="502"):
+        accuser.send(PAYLOAD, staff=STAFF)
+    assert calls == ["POST"]  # a 5xx is not retried: the server may have recorded it
+    accuser.send(PAYLOAD, staff=STAFF)
+    assert calls == ["POST", "GET", "POST"]
+    assert [e["state"] for e in accuser.log()] == ["sending", "unknown", "not_received", "sending", "answered"]
+
+
+def test_lost_answer_and_unreadable_list_blocks_the_send(case):
+    posts = []
+
+    def handler(request):
+        if request.method == "POST":
+            posts.append(request)
+            raise httpx.RemoteProtocolError("dropped", request=request)
+        return httpx.Response(500)
+
+    accuser = Accuser("practice", SETTINGS, transport=httpx.MockTransport(handler))
+    with pytest.raises(AccusationError):
+        accuser.send(PAYLOAD, staff=STAFF)
+    with pytest.raises(AccusationError, match="could not be read"):
+        accuser.send(PAYLOAD, staff=STAFF)
+    assert len(posts) == 1
+
+
+def test_connection_refused_is_retried_because_nothing_was_sent(case, monkeypatch):
+    monkeypatch.setattr("auditclue.accuse.time.sleep", lambda s: None)
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        if len(attempts) < 3:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"recorded": True})
+
+    Accuser("practice", SETTINGS, transport=httpx.MockTransport(handler)).send(PAYLOAD, staff=STAFF)
+    assert len(attempts) == 3 and len({a.headers["Idempotency-Key"] for a in attempts}) == 1

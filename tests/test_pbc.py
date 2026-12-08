@@ -333,3 +333,28 @@ def test_cli_prints_paths_and_units(monkeypatch, capsys, data_dir):
     run.main(["pbc", "practice", "GJ-1", "GJ-2", "--unit-cap", "1", "--dry-run"])
     out = capsys.readouterr().out.splitlines()
     assert "GJ-2 would request" in out and out[-1] == "units 1"
+
+
+def _one_doc(api: FakeApi, **override) -> None:
+    def respond(ids):
+        doc = {**doc_json(api.dataset, "d-x", "invoice.pdf"), **override}
+        return httpx.Response(200, json=ready(api.dataset, ids, [doc]))
+    api.pbc_responses.append(respond)
+
+
+def test_absolute_download_path_is_refused_and_the_token_stays_home(data_dir):
+    for bad in ("https://evil.test/steal", "//evil.test/steal", "http://pbc.test/api/practice/documents/d-x"):
+        api = FakeApi()
+        _one_doc(api, download_path=bad)
+        with pytest.raises(PbcError, match="only paths on the API host"):
+            gateway(api).request([f"GJ-{len(bad)}"])
+        assert all(r.url.host == "pbc.test" and r.url.path.endswith("/pbc") for r in api.calls)
+
+
+def test_document_id_cannot_leave_the_documents_folder(data_dir):
+    api = FakeApi()
+    _one_doc(api, document_id="../../state/evil", download_path="/api/practice/documents/d-x")
+    [doc] = gateway(api).request(["GJ-9"])
+    assert doc.path.parent == data_dir / "practice" / "documents"
+    assert not (data_dir / "practice" / "state" / "evil__invoice.pdf").exists()
+    assert doc.document_id == "../../state/evil"  # the id itself is kept as the API gave it; only the file name is cleaned

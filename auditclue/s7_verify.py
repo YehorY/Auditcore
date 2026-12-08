@@ -39,7 +39,6 @@ from auditclue.sql import quote, rows, table_exists
 OUTPUT_TABLES = ("evidence", "findings")
 LEVEL_POINTS = {1: 1, 2: 3, 3: 9}
 CAPS = {1: 2, 2: 6}
-PERSON_ID_RE = re.compile(r"\bp-\d+\b")
 # Document evidence fields that establish an objective documentary contradiction (not merely a routine workflow role)
 CONTRADICTION_FIELDS = {
     "account", "address", "registry", "off_master_account", "claim_above_receipt",
@@ -417,18 +416,17 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             add(h, g["person_id"], "supporting", "document" if doc else "history", 2,
                 f"{who} ({g['person_id']}) is the common actor of {g['scheme']}: {g['why']} (actor pattern)", field="common_actor")
 
-    # 3. Gemini message signals: exact-quote context (never adds points; feeds `knowledge` / `benefit_or_motive` ONLY
-    # when attributed to a verified person_id from the message, never broadcast to every candidate on the hypothesis)
+    # 3. Gemini message signals: exact-quote context (never adds points; feeds `knowledge` / `benefit_or_motive` ONLY,
+    # never `contradiction`). A signal is evidence about the WRITER of the message and nobody else: every label describes
+    # what the writer says, urges, instructs, hides or gains. A person merely named in someone else's message is hearsay,
+    # so the names Gemini lists are not used (a writer could otherwise put an innocent's ID into the body).
     msg_sender = {
         (r["document_id"], int(r["row"])): r["from_id"]
         for r in rows(db, "SELECT document_id, row, from_id FROM doc_messages WHERE from_id != ''")
     }
     for m in rows(db, "SELECT document_id, entry_number, row, label, quote, persons FROM message_signals"):
-        pids = sorted({pid for text in (m.get("persons") or []) for pid in PERSON_ID_RE.findall(str(text))})
-        if not pids and m["label"] in ("admission", "concealment"):
-            sender = msg_sender.get((m["document_id"], int(m["row"])))
-            if sender:
-                pids = [sender]
+        sender = msg_sender.get((m["document_id"], int(m["row"])))
+        pids = [sender] if sender else []
         for h in entry_hyps.get(m["entry_number"], ()):
             if pids:
                 for pid in pids:
@@ -597,9 +595,9 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             if e["source"] == "document" and e["person_id"] == p
             and e["field"] in (CONTRADICTION_FIELDS - {"account", "address", "registry"})
         }
+        # objective only: a document field against the ledger / records, or a ledger rule. Correspondence never closes it.
         has_contradiction = (
             bool(doc_fields_here & CONTRADICTION_FIELDS)
-            or bool(msg_labels_here & {"admission", "concealment"})
             or ("common_actor" in basis and bool(rules_on_h & CONTRADICTION_RULES))
         )
         require_benefit_actor = bool(params.get("require_benefit_for_common_actor", False))

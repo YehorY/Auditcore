@@ -119,6 +119,9 @@ def cmd_accusations(args: argparse.Namespace) -> None:
     from auditclue.accuse import Accuser
 
     for e in Accuser(args.dataset, load_settings()).log():
+        if e.get("state") in ("sending", "unknown", "not_received"):
+            print(e["at"], e["payload"]["employee_id"], e["payload"]["name"], e["state"].upper(), e.get("error", ""))
+            continue
         a = e.get("answer", {})
         result = {k: a.get(k) for k in ("correct", "found", "culprits", "wrong", "entries_matched", "entries_cited") if k in a}
         print(e["at"], e["payload"]["employee_id"], e["payload"]["name"], "HTTP", e["http_status"], result, a.get("message", ""))

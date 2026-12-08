@@ -50,6 +50,13 @@ def _safe_filename(name: str) -> str:
     return cleaned or "document"
 
 
+def _relative_api_path(path: str) -> str:
+    """A path on the API host only. An absolute or scheme-relative URL would make httpx send the bearer token elsewhere."""
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "\\" in path:
+        raise PbcError(f"refused download path {path!r}: only paths on the API host are followed")
+    return path
+
+
 def logged_units_used(dataset: str) -> int:
     """Cumulative PBC units recorded in `data/<dataset>/state/pbc.jsonl` across all runs."""
     log_path = case_dir(dataset) / "state" / "pbc.jsonl"
@@ -140,7 +147,10 @@ class PbcGateway:
         return list(documents.values())
 
     def _materialise(self, raw: dict, entry_ids: list[str]) -> Document:
-        path = self._documents_dir / f"{raw['document_id']}__{_safe_filename(raw['filename'])}"
+        # both parts come from the server: neither may lead out of the documents folder
+        path = self._documents_dir / f"{_safe_filename(str(raw['document_id']))}__{_safe_filename(raw['filename'])}"
+        if path.parent.resolve() != self._documents_dir.resolve() or path.name in (".", ".."):
+            raise PbcError(f"refused document {raw['document_id']!r}: its file would land outside {self._documents_dir}")
         sha256 = raw.get("sha256")
         if not path.exists() and not self.dry_run:
             sha256 = self._download(raw["download_path"], path, sha256)
@@ -233,7 +243,7 @@ class PbcGateway:
         }
 
     def _download(self, download_path: str, path: Path, expected: str | None) -> str:
-        response = self._http("GET", download_path)
+        response = self._http("GET", _relative_api_path(download_path))
         if response.status_code != 200:
             raise PbcError(self._describe(response, self._error(response)))
         content = response.content
