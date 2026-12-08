@@ -1,0 +1,10 @@
+docs/
+data/*
+!data/practice/
+.env
+data/practice/db/
+.venv/
+__pycache__/
+data/practice/runs/
+
+.idea/

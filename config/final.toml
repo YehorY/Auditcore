@@ -1,0 +1,412 @@
+# Case configuration for dataset "final" (Sunday competition run).
+# Checklist before setting allow_final = true:
+# 1. Run `S0,S1` on `final` (free, zero API calls) and verify `min_parse_rate >= 0.95` across all ledger Sources.
+#    Add/adjust [[normalize.patterns]] below for any unparsed memo formats listed in `S1.summary.json`.
+# 2. Check company policy HTMLs in `data/final/records/policy/` and update `[policies.*]` values below.
+# 3. Flip `allow_final = true` in `[acquire]` ONLY when ready to buy metered PBC batches.
+
+[checks]
+min_parse_rate = 0.95
+
+[[normalize.patterns]]
+id = "ap_void_duplicate"
+source = "Accounts Payable"
+kind = "supplier"
+regex = '^Void duplicate entry - (?P<subject>.+?) inv (?P<invoice>\S+)$'
+examples = ["Void duplicate entry - Northgate Alloys Ltd inv INV-100001"]
+
+[[normalize.patterns]]
+id = "ap_keying_correction"
+source = "Accounts Payable"
+kind = "supplier"
+regex = '^Correction of keying error - (?P<subject>.+?) inv (?P<invoice>\S+)$'
+examples = ["Correction of keying error - Millbrook Facilities Ltd inv 100003"]
+
+[[normalize.patterns]]
+id = "ap_invoice"
+source = "Accounts Payable"
+kind = "supplier"
+regex = '^(?P<subject>.+?) inv (?P<invoice>\S+)$'
+examples = ["Harbour Bearings LLC inv 100004", "Oakfield Legal Services Inc inv SI-100005"]
+
+[[normalize.patterns]]
+id = "ap_payment"
+source = "Cash Disbursements"
+kind = "supplier"
+regex = '^AP pymt - (?P<subject>.+?) inv (?P<invoice>\S+)$'
+examples = ["AP pymt - Millbrook Facilities Ltd inv 100006", "AP pymt - Riverside Machine Tools Co inv SI-100007"]
+
+[[normalize.patterns]]
+id = "sales_invoice"
+source = "Sales"
+kind = "customer"
+regex = '^(?P<subject>.+?) inv (?P<invoice>\S+) SR (?P<rep_no>\d+)$'
+examples = ["Hillside Metals Inc inv INV-10008 SR 100009"]
+
+[[normalize.patterns]]
+id = "sales_credit_note"
+source = "Sales"
+kind = "customer"
+regex = '^(?P<subject>.+?) credit note (?P<invoice>CN-\S+)'
+examples = ["Eastfield Mining Co credit note CN-1001"]
+
+[[normalize.patterns]]
+id = "sales_invoice_no_rep"
+source = "Sales"
+kind = "customer"
+regex = '^(?P<subject>.+?) inv (?P<invoice>\S+)$'
+examples = ["Westport Metals Co inv INV-10010"]
+
+[[normalize.patterns]]
+id = "receipt_refund"
+source = "Cash Receipts"
+kind = "supplier"
+regex = '^Refund - (?P<subject>.+?) duplicate pymt inv (?P<invoice>\S+)$'
+examples = ["Refund - Lakeside Consulting Co duplicate pymt inv 123456"]
+
+[[normalize.patterns]]
+id = "receipt_deposit"
+source = "Cash Receipts"
+kind = "customer"
+regex = '^Deposit - (?P<subject>.+)$'
+examples = ["Deposit - Eastfield Mining Co"]
+
+[[normalize.patterns]]
+id = "payroll"
+source = "Payroll"
+kind = "employee"
+regex = '^Payroll (?P<ref>\d{4}-\d{2}) employee (?P<employee_no>\d+)'
+examples = ["Payroll 2025-10 employee 100001", "Payroll 2025-12 employee 100001 final pay"]
+
+[[normalize.patterns]]
+id = "expense_repayment"
+source = "Expense Claims"
+kind = "employee"
+regex = '^Repayment of overclaimed amount (?P<invoice>EC-\d+) employee (?P<employee_no>\d+)$'
+examples = ["Repayment of overclaimed amount EC-1001 employee 100002"]
+
+[[normalize.patterns]]
+id = "expense_claim"
+source = "Expense Claims"
+kind = "employee"
+regex = '^Expense claim (?P<invoice>EC-\d+) employee (?P<employee_no>\d+)$'
+examples = ["Expense claim EC-1001 employee 100002"]
+
+[[normalize.patterns]]
+id = "property_tax"
+source = "Property"
+kind = "other"
+regex = '^Wire payment - (?P<subject>.+?) property tax (?P<ref>.+)$'
+examples = ["Wire payment - County Treasurer property tax SITE-02 half 1"]
+
+[[normalize.patterns]]
+id = "property_purchase"
+source = "Property"
+kind = "payee"
+regex = '^Wire payment - (?P<subject>.+?) purchase of (?P<ref>.+)$'
+examples = ["Wire payment - Greenfield Estates LLC purchase of Expansion warehouse"]
+
+[[normalize.patterns]]
+id = "property_rent"
+source = "Property"
+kind = "landlord"
+regex = '^Wire payment - (?P<subject>.+?) rent (?P<ref>.+)$'
+examples = ["Wire payment - Stonebridge Properties LLC rent Head office 2025-11"]
+
+[[normalize.patterns]]
+id = "general_reversal"
+source = "General"
+kind = "internal"
+regex = '^Reversal of (?P<ref>GJ-\S+) '
+examples = ["Reversal of GJ-2025-0000123 accrual - insurance"]
+
+[[normalize.patterns]]
+id = "general_internal"
+source = "General"
+kind = "internal"
+regex = '^(?:Accrual - |Reclass |Opening balances|Monthly depreciation)'
+examples = [
+  "Accrual - insurance 2025-09",
+  "Reclass utilities per account review",
+  "Opening balances carried forward from prior-year close",
+  "Monthly depreciation 2025-04",
+]
+
+[[normalize.patterns]]
+id = "general_wire_insurance"
+source = "General"
+kind = "payee"
+regex = '^Wire payment - (?P<subject>.+?) premium (?P<ref>POL-\S+ \S+)$'
+examples = ["Wire payment - Beacon Insurance Corp premium POL-100011 2025-01"]
+
+[[normalize.patterns]]
+id = "general_wire"
+source = "General"
+kind = "payee"
+regex = '^Wire payment - (?P<subject>.+?) (?P<ref>settlement of account|per agreement|settlement instalment|monthly retainer|membership dues|payroll withholdings|sales tax|service fee|relocation allowance|rent)$'
+examples = [
+  "Wire payment - Brookside Staffing Co settlement of account",
+  "Wire payment - Meadow Capital per agreement",
+  "Wire payment - Summit Capital membership dues",
+  "Wire payment - Parkway Advisors rent",
+  "Wire payment - Alex B. Example relocation allowance",
+]
+
+[[normalize.patterns]]
+id = "general_wire_other"
+source = "General"
+kind = "payee"
+regex = '^Wire payment - (?P<subject>.+)$'
+examples = ["Wire payment - Example Holdings Ltd"]
+
+[[normalize.patterns]]
+id = "treasury_accrual"
+source = "Treasury"
+kind = "internal"
+regex = '^Interest accrual '
+examples = ["Interest accrual RCF-01 2025-11"]
+
+[[normalize.patterns]]
+id = "treasury_lender"
+source = "Treasury"
+kind = "lender"
+regex = '^(?P<ref>(?:Interest|Instalment|Commitment fee|Repayment|Drawdown|Arrangement fee)\b.*?) (?P<subject>[A-Z]\w* (?:Bank|Capital|Finance|Credit)\b.*)$'
+examples = [
+  "Interest RCF-01 2025-08 Example Bank Corp",
+  "Instalment 3 TL-01 Example Bank Corp",
+  "Repayment RCF-01 Example Bank Corp",
+  "Drawdown RCF-01 Example Bank Corp",
+]
+
+[[normalize.patterns]]
+id = "treasury_dividend_declared"
+source = "Treasury"
+kind = "other"
+regex = '^Dividend declared to (?P<subject>.+)$'
+examples = ["Dividend declared to Example Group Holdings Inc"]
+
+[[normalize.patterns]]
+id = "treasury_dividend_paid"
+source = "Treasury"
+kind = "other"
+regex = '^Wire payment - (?P<subject>.+?) dividend$'
+examples = ["Wire payment - Example Group Holdings Inc dividend"]
+
+[[normalize.patterns]]
+id = "bank_internal"
+source = "Bank"
+kind = "internal"
+regex = '^(?:Bank service charge|Interest credited|Payroll funding transfer)'
+examples = ["Bank service charge", "Interest credited", "Payroll funding transfer 2025-01"]
+
+[[normalize.patterns]]
+id = "inventory_cogs"
+source = "Inventory"
+kind = "internal"
+regex = '^Cost of goods sold relief on shipment (?P<ref>DN-\d+) for (?P<invoice>INV-\d+)$'
+examples = ["Cost of goods sold relief on shipment DN-10012 for INV-10013"]
+
+[[normalize.patterns]]
+id = "inventory_count"
+source = "Inventory"
+kind = "internal"
+regex = '^Stock count adjustment'
+examples = ["Stock count adjustment Spares depot"]
+
+# --- Company policies (re-check against data/final/records/policy/ before S2) --------------------------
+
+[policies.payment_run_weekdays]
+value = ["Tuesday", "Thursday"]
+ref = "policy/POL-PAY.html"
+
+[policies.expense_second_approval_from]
+value = 500.0
+ref = "policy/POL-EXP.html"
+
+[policies.expense_receipt_required_from]
+value = 60.0
+ref = "policy/POL-EXP.html"
+
+[policies.goods_revenue_on_shipment]
+value = "yes"
+ref = "policy/POL-REV.html"
+
+# --- Rule parameters -----------------------------------------------------------------------------------
+
+[rules.self_approval]
+broad_delegation_scopes = ["standing journal", "standing", "full authority", "all entries"]
+[rules.approval_over_limit]
+[rules.unregistered_payee]
+statutory_refs = ["sales tax", "payroll withholdings"]
+[rules.fast_payment]
+invoice_patterns = ["ap_invoice"]
+payment_patterns = ["ap_payment"]
+quantile = 0.05
+[rules.payment_without_invoice]
+invoice_patterns = ["ap_invoice"]
+payment_patterns = ["ap_payment"]
+[rules.duplicate_amount]
+invoice_patterns = ["ap_invoice"]
+void_patterns = ["ap_void_duplicate"]
+refund_patterns = ["receipt_refund"]
+window_days = 30
+[rules.payroll_after_final_pay]
+payroll_patterns = ["payroll"]
+final_markers = ["final pay", "severance"]
+[rules.payroll_new_hire]
+payroll_patterns = ["payroll"]
+final_markers = ["final pay", "severance"]
+[rules.split_purchases]
+invoice_patterns = ["ap_invoice"]
+window_days = 7
+min_invoices = 2
+min_share = 0.5
+[rules.period_end_reversal]
+sales_patterns = ["sales_invoice", "sales_invoice_no_rep"]
+credit_patterns = ["sales_credit_note"]
+year_end = "2025-12-31"
+days_before = 15
+days_after = 45
+[rules.payroll_fixed_above_norm]
+payroll_patterns = ["payroll"]
+min_months = 3
+min_peers = 3
+ratio = 1.5
+[rules.expense_below_second_approval]
+claim_patterns = ["expense_claim"]
+band_share = 0.9
+min_claims = 3
+[rules.expense_repeated_amounts]
+claim_patterns = ["expense_claim"]
+min_repeats = 5
+[rules.sales_without_shipment]
+sales_patterns = ["sales_invoice", "sales_invoice_no_rep"]
+shipment_patterns = ["inventory_cogs"]
+goods_account_like = "%Product sales%"
+[rules.staff_paid_outside_payroll]
+[rules.off_cycle_payment]
+payment_patterns = ["ap_payment"]
+[rules.capitalised_from_repair_supplier]
+asset_account_like = "%FIXED ASSET%"
+repair_account_like = "%REPAIRS%"
+invoice_patterns = ["ap_invoice"]
+
+# --- Prioritization & Marginal-ROI Stopping (S4) — Scaled for Final (20 culprits) ----------------------
+[prioritize]
+method = "hybrid_topsis_wpm"
+link_bonus = 0.25
+declared_factor = 0.5
+plan_size = 10
+horizon = 120                 # scaled for 20 culprits across a larger ledger (practice used 35-45 for 6 culprits)
+stop_floor = 0.10             # marginal-EV floor: cut bottom tail while preserving 3-4pt wire/ghost-payroll leads
+max_dry_units = 25            # batch-size invariant dry-stop floor (requires >=25 consecutive dry units before halting)
+dynamic_reliability = true
+reliability_prior = 2.0
+min_reliability = 0.35
+max_reliability = 1.35
+dry_lead_factor = 0.5
+partial_confirm_boost = 1.25
+max_entries_per_subject = 1
+max_entries_per_subject_gap = 2
+max_entries_per_actor_group = 1
+max_entries_per_actor_group_confirmed = 3
+profile_followups = true
+max_profile_followups_per_plan = 4
+# Similarity to schemes confirmed on another company (similarity.py): one more axis of the grey-zone ranking, never a reason to accuse.
+# Only classes measured as reliable on that company take effect. The axis gets `weight_share` of the total weight (cap 0.15).
+# Documents of a class that name nobody new lower its reliability linearly to the floor after `repeats_to_floor` repeats.
+[prioritize.similarity]
+enabled = true
+library = "config/known_schemes.json"
+weight_share = 0.10
+repeats_to_floor = 4
+
+[prioritize.weights]
+points = 1.5
+exposure = 1.0
+linked = 0.8
+density = 0.9
+sources = 1.0
+rules = 1.0
+declared = 1.0
+
+# --- Acquisition & Hard Budget Ceiling (S5) — Scaled for 20 culprits (~180-220 units) ------------------
+[acquire]
+unit_cap = 180                # max PBC units per single `loop` / `run` invocation (~9 units/culprit across 20 culprits)
+total_unit_cap = 220          # hard cumulative PBC unit ceiling across ALL runs on `final`
+allow_final = false           # flip to true ONLY on Sunday after S0,S1,S2 policy check passes
+
+[read]
+gemini_model = "gemini-3.5-flash"
+gemini_kinds = ["entry_correspondence"]
+links = [
+  {kind = "personnel_file", type = "account", value = "Payroll account", name = "Employee", party = "staff"},
+  {kind = "personnel_file", type = "account", value = "Expense reimbursement account", name = "Employee", party = "staff"},
+  {kind = "personnel_file", type = "address", value = "Home address", name = "Employee", party = "staff"},
+  {kind = "personnel_file", type = "address", value = "Emergency contacts and household:Address", name = "Employee", party = "household"},
+  {kind = "bank_change_history", type = "account", value = "table1:Old account", name = "Name", party = "staff"},
+  {kind = "bank_change_history", type = "account", value = "table1:New account", name = "Name", party = "staff"},
+  {kind = "payslip", type = "account", value = "Paid to account", name = "Person ID", party = "staff"},
+  {kind = "claim_form", type = "account", value = "Reimbursed to account", name = "Claimant", party = "staff"},
+  {kind = "account_holder", type = "account", value = "Account", name = "Account holder", party = "staff"},
+  {kind = "account_holder", type = "address", value = "Holder address", name = "Account holder", party = "staff"},
+  {kind = "account_holder", type = "account", value = "Account", name = "Account holder", party = "payee"},
+  {kind = "payee_setup", type = "account", value = "Account", name = "Payee name as keyed", party = "payee"},
+  {kind = "payee_setup", type = "address", value = "Address as keyed", name = "Payee name as keyed", party = "payee"},
+  {kind = "vendor_master", type = "account", value = "table1:Remittance account", name = "table1:Name", party = "payee"},
+  {kind = "vendor_master", type = "address", value = "table1:Registered address", name = "table1:Name", party = "payee"},
+  {kind = "vendor_master", type = "address", value = "table1:Invoicing address", name = "table1:Name", party = "payee"},
+  {kind = "vendor_change_history", type = "account", value = "table1:New remittance account", name = "Supplier", party = "payee"},
+  {kind = "payment_instruction", type = "account", value = "Beneficiary account", name = "Supplier", party = "payee"},
+  {kind = "payment_confirmation", type = "account", value = "Beneficiary account", name = "Beneficiary name", party = "payee"},
+  {kind = "wire_instruction", type = "account", value = "Beneficiary account", name = "Beneficiary name", party = "payee"},
+  {kind = "customer_master", type = "account", value = "table1:Bank account", name = "table1:Name", party = "payee"},
+  {kind = "registry_extract", type = "address", value = "Registered address", name = "Entity", party = "payee"},
+]
+
+[read.registry]
+kind = "registry_extract"
+entity = "Entity"
+people_sections = ["Shareholders", "Members", "Partners", "Directors and officers", "Managers and officers"]
+people_field = "Name"
+
+[verify]
+control_roles = [
+  "Duplicate check overridden by",
+  "Beneficiary account keyed manually by",
+  "Billing release overridden by",
+]
+require_benefit_for_common_actor = true
+require_action_for_interest = true
+claim_receipt_tolerance = 1.0
+control_rules = ["self_approval", "approval_over_limit"]
+max_transactions = 100
+requester_roles = ["Requested by"]
+acceptor_roles = ["Accepted by"]
+role_basis = [
+  {role = "Requested by", basis = "requester", schemes = ["phantom_supplier", "duplicate_payments", "fast_payment", "split_purchases", "unsupported_payment"]},
+  {role = "Accepted by", basis = "acceptor", schemes = ["phantom_supplier", "duplicate_payments", "fast_payment", "split_purchases", "unsupported_payment"]},
+  {role = "Supplier onboarded by", basis = "onboarded_supplier", schemes = ["phantom_supplier"]},
+]
+actor_basis = [
+  {scheme = "ghost_payroll", roles = ["doc:Changed by", "doc:HR actions on the employee record:Approved by"]},
+  {scheme = "duplicate_payments", roles = ["doc:Requested by"]},
+  {scheme = "phantom_supplier", roles = ["doc:Supplier onboarded by", "doc:Requested by"]},
+]
+price_tolerance = 0.2
+master_account_kinds = ["vendor_master"]
+paid_account_kinds = ["payment_instruction", "payment_confirmation", "wire_instruction"]
+max_documents = 20
+
+[actors]
+ledger_roles = ["approver"]
+doc_roles = [
+  "Requested by", "Accepted by", "Supplier onboarded by", "Account entered on that payment by",
+  "Duplicate check overridden by", "Beneficiary account keyed manually by", "Approval recorded by",
+  "Changed by", "HR actions on the employee record:Approved by", "Manager",
+]
+min_hypotheses = 2
+min_documented = 3
+min_coverage = 0.6
+dominance = 1.5
+min_lift = 2.0
