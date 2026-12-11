@@ -56,8 +56,9 @@ def read_documents(db: chs.Session, cfg: CaseConfig, dataset: str, reader: Messa
         "CREATE TABLE doc_messages (document_id String, entry_number String, row UInt32, from_name String, from_id String, "
         "to_name String, to_id String, sent_at String, subject String, body String) ENGINE = MergeTree ORDER BY (document_id, row)"
     )
-    docs = rows(db, "SELECT document_id, any(entry_number) AS entry_number, any(kind) AS kind, any(content_type) AS content_type, "
-                    "any(path) AS path, max(on_disk) AS on_disk FROM documents GROUP BY document_id ORDER BY document_id")
+    # A document attached to several entries is read once, under its smallest entry number (any() varied between runs).
+    docs = rows(db, "SELECT document_id, min(entry_number) AS entry_number, min(kind) AS kind, min(content_type) AS content_type, "
+                    "min(path) AS path, max(on_disk) AS on_disk FROM documents GROUP BY document_id ORDER BY document_id")
     fields, roles, messages = [], [], []
     status_count: dict[str, int] = {}
     needs_reader = []
@@ -173,7 +174,7 @@ def _touching(db: chs.Session, links: list[dict]) -> list[dict]:
     keys = {r["person_id"]: r for r in rows(db, "SELECT person_id FROM persons")}
     out = []
     for link in links:
-        subject = rows(db, f"SELECT any(subject_key) AS k FROM interest_links WHERE person_id = {quote(link['person_id'])} "
+        subject = rows(db, f"SELECT min(subject_key) AS k FROM interest_links WHERE person_id = {quote(link['person_id'])} "
                            f"AND subject_name = {quote(link['subject_name'])}")[0]["k"]
         out.append({
             "person_id": link["person_id"], "subject_name": link["subject_name"], "link_type": link["link_type"],
@@ -283,9 +284,15 @@ def _build_interest_links(db: chs.Session, cfg: CaseConfig) -> None:
         f"  FROM ({staff_all}) AS s INNER JOIN ({payee}) AS y ON s.link_type = y.link_type AND s.value_key = y.value_key "
         f"  WHERE y.subject_key != {norm('s.person_name')} "
         f"  UNION ALL {registry}) "
-        "SELECT person_id, any(person_name) AS person_name, subject_key, any(subject_name) AS subject_name, link_type, "
-        "any(value) AS value, max(household) AS household, any(payee_document) AS payee_document, "
-        "any(entry_number) AS entry_number, any(person_document) AS person_document, "
-        "toUInt8(subject_key IN (SELECT subject_key FROM subjects)) AS in_subjects "
-        "FROM x GROUP BY person_id, subject_key, link_type"
+        # One fixed row per group (any() picks an arbitrary row, and two any() need not pick the same one): the household
+        # flag, the cited entry, the payee document, the staff document and the value all come from the smallest row --
+        # household rows first (the old max(household)), then filled fields first.
+        "SELECT person_id, person_name, subject_key, subject_name, link_type, tupleElement(pick, 8) AS value, "
+        "toUInt8(NOT tupleElement(pick, 1)) AS household, tupleElement(pick, 5) AS payee_document, "
+        "tupleElement(pick, 3) AS entry_number, tupleElement(pick, 7) AS person_document, "
+        "toUInt8(subject_key IN (SELECT subject_key FROM subjects)) AS in_subjects FROM ("
+        "  SELECT person_id, min(person_name) AS person_name, subject_key, min(subject_name) AS subject_name, link_type, "
+        "  min(tuple(household = 0, entry_number = '', entry_number, payee_document = '', payee_document, "
+        "            person_document = '', person_document, value)) AS pick "
+        "  FROM x GROUP BY person_id, subject_key, link_type)"
     )

@@ -277,7 +277,7 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
                 account_owners[vk].add(owner_pid)
     seen_emp_redirects: set[tuple[str, str, str, str]] = set()
     links = rows(db, "SELECT person_id, person_name, subject_key, subject_name, link_type, value, household, payee_document, "
-                     "person_document, entry_number FROM interest_links")
+                     "person_document, entry_number FROM interest_links ORDER BY person_id, subject_key, link_type")
     shares_home = set()
     for l in links:
         if l["link_type"] == "address":
