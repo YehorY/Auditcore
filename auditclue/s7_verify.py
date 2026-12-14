@@ -34,7 +34,7 @@ from auditclue.case_config import CaseConfig
 from auditclue.actors import build_actor_groups
 from auditclue.checks import CheckList
 from auditclue.feedback import by_person, load as load_feedback
-from auditclue.sql import quote, rows, table_exists
+from auditclue.sql import columns, quote, rows, table_exists
 
 OUTPUT_TABLES = ("evidence", "findings")
 LEVEL_POINTS = {1: 1, 2: 3, 3: 9}
@@ -92,6 +92,19 @@ def _points(levels_by_rule: dict[str, int]) -> int:
         if level in LEVEL_POINTS:
             by_level[level] += LEVEL_POINTS[level]
     return sum(min(v, CAPS.get(level, v)) for level, v in by_level.items())
+
+
+def _alnum_tokens(text: str) -> str:
+    """Lowercase alphanumeric tokens joined by single spaces (normalises punctuation such as 'Inc.' vs ', Inc.')."""
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def _doc_key_prefixes_hyp(doc_key: str, hyp_key: str) -> bool:
+    """True when the document's payee name starts the memo's hypothesis key on token boundaries."""
+    doc_t, hyp_t = _alnum_tokens(doc_key), _alnum_tokens(hyp_key)
+    if len(doc_t) < 3 or not hyp_t or len(doc_t) > len(hyp_t):
+        return False
+    return hyp_t == doc_t or hyp_t.startswith(doc_t + " ")
 
 
 def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
@@ -275,7 +288,26 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             vk = re.sub(r"[^a-z0-9]+", "", (r["value_key"] or "").lower())
             if owner_pid and vk:
                 account_owners[vk].add(owner_pid)
+    suppliers_by_id: dict[str, str] = {}
+    if table_exists(db, "suppliers") and {"supplier_id", "name"} <= set(columns(db, "suppliers")):
+        for sr in rows(db, "SELECT supplier_id, name FROM suppliers WHERE supplier_id != ''"):
+            suppliers_by_id[sr["supplier_id"].strip()] = _alnum_tokens(sr["name"])
+    disclosures_by_person: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    if table_exists(db, "disclosures"):
+        disc_cols = set(columns(db, "disclosures"))
+        if {"employee", "nature"} <= disc_cols:
+            sup_col = "supplier" if "supplier" in disc_cols else "''"
+            sid_col = "supplier_id" if "supplier_id" in disc_cols else "''"
+            for dr in rows(db, f"SELECT extract(employee, 'p-[0-9]+') AS pid, nature, "
+                               f"{sup_col} AS supplier, {sid_col} AS supplier_id FROM disclosures"):
+                if dr["pid"]:
+                    reg_tok = suppliers_by_id.get((dr["supplier_id"] or "").strip(), "")
+                    disclosures_by_person[dr["pid"]].append(
+                        (_alnum_tokens(dr["nature"]), _alnum_tokens(dr["supplier"]), reg_tok)
+                    )
     seen_emp_redirects: set[tuple[str, str, str, str]] = set()
+    seen_cp_links: set[tuple[str, str, str]] = set()
+    fallback_disclosures: dict[tuple[str, str], str] = {}
     links = rows(db, "SELECT person_id, person_name, subject_key, subject_name, link_type, value, household, payee_document, "
                      "person_document, entry_number FROM interest_links ORDER BY person_id, subject_key, link_type")
     shares_home = set()
@@ -343,17 +375,40 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
                             link["entry_number"], cite_doc, link["link_type"])
                     redirected[pay_emp].add(holder_emp)
             continue
-        h = f"counterparty:{s}"
-        if h in hyps:
-            add(h, p, "supporting", "document", 3, f"{who} {how} {link['subject_name']} ({link['value']})",
+        h_exact = f"counterparty:{s}"
+        if h_exact in hyps:
+            cp_targets = [(h_exact, False)]
+        else:
+            cp_targets = [
+                (hc, True)
+                for hc in sorted(entry_hyps.get(link["entry_number"], ()))
+                if hc.startswith("counterparty:") and hc in hyps and _doc_key_prefixes_hyp(s, hyps[hc]["subject_id"])
+            ]
+        for h_target, via_fallback in cp_targets:
+            cp_dedup = (h_target, p, link["link_type"])
+            if cp_dedup in seen_cp_links:
+                continue
+            seen_cp_links.add(cp_dedup)
+            add(h_target, p, "supporting", "document", 3, f"{who} {how} {link['subject_name']} ({link['value']})",
                 link["entry_number"], link["payee_document"] or link["person_document"], link["link_type"])
-            roles[(h, p)].add("interested_party")
+            roles[(h_target, p)].add("interested_party")
             if link["link_type"] == "account":
                 akey = re.sub(r"[^a-z0-9]+", "", link["value"].lower())
-                eff = vendor_change_eff.get((s, akey))
+                eff = vendor_change_eff.get((s, akey)) or vendor_change_eff.get((hyps[h_target]["subject_id"], akey))
                 if eff:
-                    prev_eff = interest_acct_eff.get((h, p))
-                    interest_acct_eff[(h, p)] = min(prev_eff, eff) if prev_eff else eff
+                    prev_eff = interest_acct_eff.get((h_target, p))
+                    interest_acct_eff[(h_target, p)] = min(prev_eff, eff) if prev_eff else eff
+            if via_fallback and p not in hyps[h_target]["declared_by"] and (h_target, p) not in fallback_disclosures:
+                s_tok = _alnum_tokens(s)
+                if len(s_tok) >= 3 and any(
+                    _doc_key_prefixes_hyp(s_tok, reg_tok)
+                    or _doc_key_prefixes_hyp(reg_tok, s_tok)
+                    or _doc_key_prefixes_hyp(s_tok, sup_tok)
+                    or _doc_key_prefixes_hyp(sup_tok, s_tok)
+                    or bool(re.search(rf"(?<![a-z0-9]){re.escape(s_tok)}(?![a-z0-9])", nat_tok))
+                    for nat_tok, sup_tok, reg_tok in disclosures_by_person.get(p, ())
+                ):
+                    fallback_disclosures[(h_target, p)] = link["subject_name"] or s
 
     # 2b. Approvals made under a written delegation (look-alike for self approval / over limit)
     windows = defaultdict(list)
@@ -440,6 +495,8 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
     for h, hyp in hyps.items():
         for p in hyp["declared_by"]:
             add(h, p, "counter", "registry", 0, f"{p} declared an interest in {hyp['subject_name']} (disclosures register)")
+    for (h, p), sname in sorted(fallback_disclosures.items()):
+        add(h, p, "counter", "registry", 0, f"{p} declared an interest in {sname} (disclosures register)")
     for g in rows(db, "SELECT entry_number, reference, status, reason FROM unavailable"):
         for h in entry_hyps.get(g["entry_number"], ()):
             add(h, "", "gap", "document", 0, f"{g['status']}: {g['reference']} ({g['reason']})", g["entry_number"])

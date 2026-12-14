@@ -1156,3 +1156,250 @@ def test_correspondence_alone_never_opens_the_gate(tmp_path, monkeypatch):
     assert found, "p-002 should still be a finding (the requester of the wire)"
     assert "contradiction" not in found[0]["components"]
     assert found[0]["state"] != "READY_FOR_REVIEW"
+
+
+def test_s7_resolves_counterparty_interest_link_when_memo_carries_extra_words(tmp_path, monkeypatch):
+    """Document names 'Shadow Agency' while ledger memo adds purpose words ('Shadow Agency settlement batch'),
+    AND an unrelated entity on the same entry ('Other Catering Co') must NOT attach to that hypothesis."""
+    monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
+    case = tmp_path / "practice"
+    (case / "raw").mkdir(parents=True)
+    ledger = (
+        "Entry number,Line,Line ID,Parent line ID,Posting date,Source,Document number,Memo,Account,Debit,Credit,"
+        "Preparer,Approver,Status,Company,Company code,Preparer ID,Approver ID\n"
+        "E96,1,L-961,L-961,05/12/2025,General,E96,Wire payment - Shadow Agency settlement batch per agreement,OFFICE 001,2400.00,,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+        "E96,2,L-962,L-962,05/12/2025,General,E96,Wire payment - Shadow Agency settlement batch per agreement,CASH 001,,2400.00,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+    )
+    with gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        dst.write(ledger.encode("utf-8"))
+    shutil.copytree(S2 / "records", case / "records")
+    (case / "state").mkdir()
+    (case / "documents").mkdir()
+    (case / "state" / "pbc.jsonl").write_text(
+        json.dumps({"entry_ids": ["E96"], "units": 1, "documents": [
+            {"document_id": "doc-ps96", "filename": "payee_setup-96.html", "content_type": "text/html"},
+            {"document_id": "doc-pf02", "filename": "personnel_file-p-002.html", "content_type": "text/html"},
+            {"document_id": "doc-pf05", "filename": "personnel_file-p-005.html", "content_type": "text/html"},
+            {"document_id": "doc-ps96b", "filename": "payee_setup-96b.html", "content_type": "text/html"},
+        ], "unavailable": []}) + "\n",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-ps96__payee_setup-96.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Payee name as keyed</div><div class='vl'>Shadow Agency</div></div>"
+        "<div class='cell'><div class='lb'>Account</div><div class='vl'>ACCT-9602</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-pf02__personnel_file-p-002.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Employee</div><div class='vl'>Bob Controller</div></div>"
+        "<div class='cell'><div class='lb'>Payroll account</div><div class='vl'>ACCT-9602</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    # Foreign payee document attached to E96 sharing p-005's account: must NOT attach to Shadow Agency's hypothesis
+    (case / "documents" / "doc-ps96b__payee_setup-96b.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Payee name as keyed</div><div class='vl'>Other Catering Co</div></div>"
+        "<div class='cell'><div class='lb'>Account</div><div class='vl'>ACCT-9605</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-pf05__personnel_file-p-005.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Employee</div><div class='vl'>Dana Payee</div></div>"
+        "<div class='cell'><div class='lb'>Payroll account</div><div class='vl'>ACCT-9605</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    cfg = load_case_config("practice", S2 / "case.toml")
+    run_pipeline("practice", cfg=cfg)
+    found = query(
+        "SELECT person_id, state, components FROM findings "
+        "WHERE hypothesis_id = 'counterparty:shadow agency settlement batch' ORDER BY person_id"
+    )
+    by_pid = {r["person_id"]: r for r in found}
+    assert by_pid["p-002"]["state"] == "READY_FOR_REVIEW"
+    assert set(by_pid["p-002"]["components"]) == {"contradiction", "benefit_or_motive", "knowledge"}
+    assert "p-005" not in by_pid
+
+
+def test_s7_fallback_preserves_disclosures_counter_evidence(tmp_path, monkeypatch):
+    """When fallback attaches 'Declared Agency' to 'counterparty:declared agency retainer batch',
+    p-004's written disclosure for 'Declared Agency' still emits counter-evidence and blocks accusation."""
+    monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
+    case = tmp_path / "practice"
+    (case / "raw").mkdir(parents=True)
+    ledger = (
+        "Entry number,Line,Line ID,Parent line ID,Posting date,Source,Document number,Memo,Account,Debit,Credit,"
+        "Preparer,Approver,Status,Company,Company code,Preparer ID,Approver ID\n"
+        "E97,1,L-971,L-971,05/13/2025,General,E97,Wire payment - Declared Agency retainer batch per agreement,OFFICE 001,1800.00,,"
+        "Erin Owner,Erin Owner,posted,Example Co,EX1,p-004,p-004\n"
+        "E97,2,L-972,L-972,05/13/2025,General,E97,Wire payment - Declared Agency retainer batch per agreement,CASH 001,,1800.00,"
+        "Erin Owner,Erin Owner,posted,Example Co,EX1,p-004,p-004\n"
+    )
+    with gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        dst.write(ledger.encode("utf-8"))
+    shutil.copytree(S2 / "records", case / "records")
+    (case / "state").mkdir()
+    (case / "documents").mkdir()
+    (case / "state" / "pbc.jsonl").write_text(
+        json.dumps({"entry_ids": ["E97"], "units": 1, "documents": [
+            {"document_id": "doc-ps97", "filename": "payee_setup-97.html", "content_type": "text/html"},
+            {"document_id": "doc-pf04", "filename": "personnel_file-p-004.html", "content_type": "text/html"},
+        ], "unavailable": []}) + "\n",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-ps97__payee_setup-97.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Payee name as keyed</div><div class='vl'>Declared Agency</div></div>"
+        "<div class='cell'><div class='lb'>Account</div><div class='vl'>ACCT-9704</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-pf04__personnel_file-p-004.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Employee</div><div class='vl'>Erin Owner</div></div>"
+        "<div class='cell'><div class='lb'>Payroll account</div><div class='vl'>ACCT-9704</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    cfg = load_case_config("practice", S2 / "case.toml")
+    run_pipeline("practice", cfg=cfg)
+    found = query(
+        "SELECT state, failed_checks FROM findings "
+        "WHERE finding_id = 'counterparty:declared agency retainer batch|p-004'"
+    )
+    assert found and found[0]["state"] == "SUSPICION"
+    assert any("declared an interest in Declared Agency" in fc for fc in found[0]["failed_checks"])
+
+
+def test_s7_fallback_rejects_reverse_short_memo_and_cross_entry_shared_doc(tmp_path, monkeypatch):
+    """Negative bounds for Step 4a:
+    1. A short memo key ('counterparty:agency') must NOT match a longer document payee ('Shadow Agency').
+    2. A shared document whose smallest entry (E90, unflagged) is not on the flagged hypothesis (E92, 'Shadow Agency freight')
+       must NOT jump across entries to attach to 'counterparty:shadow agency freight'."""
+    monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
+    case = tmp_path / "practice"
+    (case / "raw").mkdir(parents=True)
+    ledger = (
+        "Entry number,Line,Line ID,Parent line ID,Posting date,Source,Document number,Memo,Account,Debit,Credit,"
+        "Preparer,Approver,Status,Company,Company code,Preparer ID,Approver ID\n"
+        "E90,1,L-901,L-901,05/10/2025,General,E90,Accrual - utilities,OFFICE 001,500.00,,"
+        "Ann Clerk,Bob Controller,posted,Example Co,EX1,p-001,p-002\n"
+        "E90,2,L-902,L-902,05/10/2025,General,E90,Accrual - utilities,CASH 001,,500.00,"
+        "Ann Clerk,Bob Controller,posted,Example Co,EX1,p-001,p-002\n"
+        "E91,1,L-911,L-911,05/11/2025,General,E91,Wire payment - Agency per agreement,OFFICE 001,1900.00,,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+        "E91,2,L-912,L-912,05/11/2025,General,E91,Wire payment - Agency per agreement,CASH 001,,1900.00,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+        "E92,1,L-921,L-921,05/12/2025,General,E92,Wire payment - Shadow Agency freight per agreement,OFFICE 001,2100.00,,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+        "E92,2,L-922,L-922,05/12/2025,General,E92,Wire payment - Shadow Agency freight per agreement,CASH 001,,2100.00,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+    )
+    with gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        dst.write(ledger.encode("utf-8"))
+    shutil.copytree(S2 / "records", case / "records")
+    (case / "state").mkdir()
+    (case / "documents").mkdir()
+    pbc_lines = [
+        {"entry_ids": ["E90"], "units": 1, "documents": [
+            {"document_id": "doc-ps-shared", "filename": "payee_setup-shared.html", "content_type": "text/html"},
+        ], "unavailable": []},
+        {"entry_ids": ["E91"], "units": 1, "documents": [
+            {"document_id": "doc-ps91", "filename": "payee_setup-91.html", "content_type": "text/html"},
+            {"document_id": "doc-pf02", "filename": "personnel_file-p-002.html", "content_type": "text/html"},
+        ], "unavailable": []},
+        {"entry_ids": ["E92"], "units": 1, "documents": [
+            {"document_id": "doc-ps-shared", "filename": "payee_setup-shared.html", "content_type": "text/html"},
+        ], "unavailable": []},
+    ]
+    (case / "state" / "pbc.jsonl").write_text("\n".join(json.dumps(x) for x in pbc_lines) + "\n", encoding="utf-8")
+    for doc_name in ("doc-ps-shared__payee_setup-shared.html", "doc-ps91__payee_setup-91.html"):
+        (case / "documents" / doc_name).write_text(
+            "<html><body><div class='fx'>"
+            "<div class='cell'><div class='lb'>Payee name as keyed</div><div class='vl'>Shadow Agency</div></div>"
+            "<div class='cell'><div class='lb'>Account</div><div class='vl'>ACCT-9102</div></div>"
+            "</div></body></html>",
+            encoding="utf-8",
+        )
+    (case / "documents" / "doc-pf02__personnel_file-p-002.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Employee</div><div class='vl'>Bob Controller</div></div>"
+        "<div class='cell'><div class='lb'>Payroll account</div><div class='vl'>ACCT-9102</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    cfg = load_case_config("practice", S2 / "case.toml")
+    run_pipeline("practice", cfg=cfg)
+    found = query(
+        "SELECT hypothesis_id, state, basis FROM findings "
+        "WHERE person_id = 'p-002' AND hypothesis_id IN ('counterparty:agency', 'counterparty:shadow agency freight') "
+        "ORDER BY hypothesis_id"
+    )
+    assert len(found) == 2
+    for row in found:
+        assert row["state"] == "SUSPICION"
+        assert "interested_party" not in row["basis"]
+
+
+def test_s7_fallback_resolves_disclosure_via_supplier_id_and_punctuation(tmp_path, monkeypatch):
+    """When disclosures record only `Supplier ID` (generic `Nature`, `-` in `Supplier`) and the supplier register
+    has punctuation ('Falvard Systems, Inc.') absent from the document ('Falvard Systems Inc'), counter-evidence still fires."""
+    monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
+    case = tmp_path / "practice"
+    (case / "raw").mkdir(parents=True)
+    ledger = (
+        "Entry number,Line,Line ID,Parent line ID,Posting date,Source,Document number,Memo,Account,Debit,Credit,"
+        "Preparer,Approver,Status,Company,Company code,Preparer ID,Approver ID\n"
+        "E98,1,L-981,L-981,05/14/2025,General,E98,Wire payment - Falvard Systems Inc retainer per agreement,OFFICE 001,2200.00,,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+        "E98,2,L-982,L-982,05/14/2025,General,E98,Wire payment - Falvard Systems Inc retainer per agreement,CASH 001,,2200.00,"
+        "Bob Controller,Bob Controller,posted,Example Co,EX1,p-002,p-002\n"
+    )
+    with gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        dst.write(ledger.encode("utf-8"))
+    shutil.copytree(S2 / "records", case / "records")
+    with (case / "records" / "company" / "supplier-list.csv").open("a", encoding="utf-8") as handle:
+        handle.write('supplier-077,"Falvard Systems, Inc.",services,Tolland\n')
+    with (case / "records" / "disclosures" / "all.csv").open("a", encoding="utf-8") as handle:
+        handle.write('2024-05-14,Bob Controller (p-002),-,supplier-077,"ownership, family or signing interest in supplier"\n')
+    (case / "state").mkdir()
+    (case / "documents").mkdir()
+    (case / "state" / "pbc.jsonl").write_text(
+        json.dumps({"entry_ids": ["E98"], "units": 1, "documents": [
+            {"document_id": "doc-ps98", "filename": "payee_setup-98.html", "content_type": "text/html"},
+            {"document_id": "doc-pf02", "filename": "personnel_file-p-002.html", "content_type": "text/html"},
+        ], "unavailable": []}) + "\n",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-ps98__payee_setup-98.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Payee name as keyed</div><div class='vl'>Falvard Systems Inc</div></div>"
+        "<div class='cell'><div class='lb'>Account</div><div class='vl'>ACCT-9802</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    (case / "documents" / "doc-pf02__personnel_file-p-002.html").write_text(
+        "<html><body><div class='fx'>"
+        "<div class='cell'><div class='lb'>Employee</div><div class='vl'>Bob Controller</div></div>"
+        "<div class='cell'><div class='lb'>Payroll account</div><div class='vl'>ACCT-9802</div></div>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    cfg = load_case_config("practice", S2 / "case.toml")
+    run_pipeline("practice", cfg=cfg)
+    found = query(
+        "SELECT state, failed_checks FROM findings "
+        "WHERE finding_id = 'counterparty:falvard systems inc retainer|p-002'"
+    )
+    assert found and found[0]["state"] == "SUSPICION"
+    assert any("declared an interest in Falvard Systems Inc" in fc for fc in found[0]["failed_checks"])
