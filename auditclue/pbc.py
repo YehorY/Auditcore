@@ -2,8 +2,10 @@
 
 Every served request costs one unit per transaction ID, and asking again is charged again, so
 the gateway keeps an append-only log in `data/<dataset>/state/pbc.jsonl` and never sends an ID
-that the log already holds. A log line is written (and flushed) before its documents are
-downloaded; downloads are free, so missing files are re-fetched lazily from their `download_path`.
+that the log already holds. A `sending` line (carrying `Idempotency-Key`) is written and flushed
+to disk BEFORE the POST, so a lost response or crashed run reuses the same key on the next try;
+the outcome line (`ready` or `no_evidence`) is flushed before its documents are downloaded, and
+downloads are free, so missing files are re-fetched lazily from their `download_path`.
 """
 
 import hashlib
@@ -22,7 +24,7 @@ from auditclue.models import Document
 
 MAX_IDS_PER_REQUEST = 100
 MAX_ATTEMPTS = 5
-RETRY_STATUSES = {429, 500, 502, 503, 504}
+RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
 
 
 class PbcError(RuntimeError):
@@ -57,16 +59,41 @@ def _relative_api_path(path: str) -> str:
     return path
 
 
+def _parse_log(log_path: Path) -> tuple[list[dict], dict[tuple[str, ...], str], str | None]:
+    """Read `pbc.jsonl` into `(resolved_entries, pending_keys_by_scope, clean_prefix_if_torn)`."""
+    if not log_path.is_file():
+        return [], {}, None
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    entries: list[dict] = []
+    pending: dict[tuple[str, ...], str] = {}
+    clean_prefix: str | None = None
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            if number == len(lines):  # torn final write: that line never finished flushing
+                clean_prefix = "".join(prev + "\n" for prev in lines[: number - 1] if prev.strip())
+                break
+            raise
+        scope = tuple(record.get("entry_ids") or ())
+        status = record.get("status")
+        if status == "sending":
+            if scope and record.get("idempotency_key"):
+                pending[scope] = record["idempotency_key"]
+        elif status == "rejected":
+            pending.pop(scope, None)
+        else:
+            pending.pop(scope, None)
+            entries.append(record)
+    return entries, pending, clean_prefix
+
+
 def logged_units_used(dataset: str) -> int:
     """Cumulative PBC units recorded in `data/<dataset>/state/pbc.jsonl` across all runs."""
-    log_path = case_dir(dataset) / "state" / "pbc.jsonl"
-    if not log_path.is_file():
-        return 0
-    return sum(
-        int(json.loads(line).get("units", 0))
-        for line in log_path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    )
+    entries, _, _ = _parse_log(case_dir(dataset) / "state" / "pbc.jsonl")
+    return sum(int(entry.get("units", 0)) for entry in entries)
 
 
 class PbcGateway:
@@ -99,31 +126,29 @@ class PbcGateway:
         root = case_dir(dataset)
         self._log_path = root / "state" / "pbc.jsonl"
         self._documents_dir = root / "documents"
-        self._log: list[dict] = self._read_log()
+        self._log, self._pending, self._clean_prefix = self._read_log()
 
     # --- cache -------------------------------------------------------------------------------
 
-    def _read_log(self) -> list[dict]:
-        if not self._log_path.exists():
-            return []
-        lines = self._log_path.read_text(encoding="utf-8").splitlines()
-        entries = []
-        for number, line in enumerate(lines, start=1):
-            if not line.strip():
-                continue
-            try:
-                entries.append(json.loads(line))
-            except json.JSONDecodeError:
-                if number == len(lines):  # torn final write: that response was never recorded
-                    break
-                raise
-        return entries
+    def _read_log(self) -> tuple[list[dict], dict[tuple[str, ...], str], str | None]:
+        return _parse_log(self._log_path)
 
-    def _append_log(self, entry: dict) -> None:
+    def _write_log(self, entry: dict) -> None:
+        if self._clean_prefix is not None:
+            partial = self._log_path.with_name(self._log_path.name + ".part")
+            with partial.open("w", encoding="utf-8") as handle:
+                handle.write(self._clean_prefix)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(partial, self._log_path)
+            self._clean_prefix = None
         with self._log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+
+    def _append_log(self, entry: dict) -> None:
+        self._write_log(entry)
         self._log.append(entry)
 
     def log(self) -> list[dict]:
@@ -174,20 +199,22 @@ class PbcGateway:
         new = [entry_id for entry_id in wanted if not self.held(entry_id)]
         if new:
             self._check_final()
+            size = MAX_IDS_PER_REQUEST if batch else 1
+            planned_scopes = {tuple(new[start : start + size]) for start in range(0, len(new), size)}
+            unclosed_other = sum(len(sc) for sc in self._pending if sc not in planned_scopes)
             if self._spent + len(new) > self.unit_cap:
                 raise UnitCapExceeded(
                     f"{len(new)} new ID(s) would bring this run to {self._spent + len(new)} units, "
                     f"over the cap of {self.unit_cap}; nothing was sent"
                 )
-            if self.total_cap is not None and self.units_used() + len(new) > self.total_cap:
+            if self.total_cap is not None and self.units_used() + unclosed_other + len(new) > self.total_cap:
                 raise UnitCapExceeded(
-                    f"{len(new)} new ID(s) would bring total dataset spend to {self.units_used() + len(new)} units, "
-                    f"over the cumulative total cap of {self.total_cap}; nothing was sent"
+                    f"{len(new)} new ID(s) (plus {unclosed_other} unresolved in-flight unit(s)) would bring total dataset spend "
+                    f"to {self.units_used() + unclosed_other + len(new)} units, over the cumulative total cap of {self.total_cap}; nothing was sent"
                 )
             if self.dry_run:
                 self.would_send.extend(entry_id for entry_id in new if entry_id not in self.would_send)
             else:
-                size = MAX_IDS_PER_REQUEST if batch else 1
                 for start in range(0, len(new), size):
                     self._fetch(new[start : start + size])
         documents: dict[str, Document] = {}
@@ -197,32 +224,43 @@ class PbcGateway:
         return list(documents.values())
 
     def _fetch(self, entry_ids: list[str]) -> None:
-        key = str(uuid.uuid4())
+        scope = tuple(entry_ids)
+        key = self._pending.get(scope)
+        if key is None:
+            key = str(uuid.uuid4())
+            self._write_log(self._log_entry(entry_ids, key, "sending", 0, {}, [], []))
+            self._pending[scope] = key
         response = self._http(
             "POST", f"/api/{self.dataset}/pbc", json={"transaction_ids": entry_ids}, headers={"Idempotency-Key": key}
         )
         if response.status_code == 200:
             body = response.json()
             units = (body.get("metered") or {}).get("transaction_units", len(entry_ids))
+            entry = self._log_entry(entry_ids, key, "ready", units, body, body["documents"], body["unavailable"])
+            self._append_log(entry)
+            self._pending.pop(scope, None)
             self._spent += units
-            self._append_log(
-                self._log_entry(entry_ids, key, "ready", units, body, body["documents"], body["unavailable"])
-            )
             for raw in body["documents"]:
                 self._materialise(raw, entry_ids)
             return
         error = self._error(response)
-        if response.status_code == 422 and error.get("code") == "CLARIFICATION_REQUIRED":
-            if error.get("reason") == "too_broad" and len(entry_ids) > 1:
-                middle = len(entry_ids) // 2
-                self._fetch(entry_ids[:middle])
-                self._fetch(entry_ids[middle:])
-                return
-            if error.get("reason") == "no_evidence":
-                self._append_log(self._log_entry(entry_ids, key, "no_evidence", 0, error, [], []))
-                return
-        if response.status_code == 422 and error.get("code") == "UNKNOWN_TRANSACTION":
-            raise UnknownTransaction(entry_ids, error.get("message", ""))
+        if 400 <= response.status_code < 500 and response.status_code not in (408, 409, 429):
+            if response.status_code == 422 and error.get("code") == "CLARIFICATION_REQUIRED":
+                if error.get("reason") == "too_broad" and len(entry_ids) > 1:
+                    self._write_log(self._log_entry(entry_ids, key, "rejected", 0, error, [], []))
+                    self._pending.pop(scope, None)
+                    middle = len(entry_ids) // 2
+                    self._fetch(entry_ids[:middle])
+                    self._fetch(entry_ids[middle:])
+                    return
+                if error.get("reason") == "no_evidence":
+                    self._append_log(self._log_entry(entry_ids, key, "no_evidence", 0, error, [], []))
+                    self._pending.pop(scope, None)
+                    return
+            self._write_log(self._log_entry(entry_ids, key, "rejected", 0, error, [], []))
+            self._pending.pop(scope, None)
+            if response.status_code == 422 and error.get("code") == "UNKNOWN_TRANSACTION":
+                raise UnknownTransaction(entry_ids, error.get("message", ""))
         raise PbcError(self._describe(response, error))
 
     def _log_entry(

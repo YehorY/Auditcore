@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from auditclue.config import Settings
-from auditclue.pbc import FinalNotAllowed, PbcError, PbcGateway, UnitCapExceeded, UnknownTransaction
+from auditclue.pbc import FinalNotAllowed, PbcError, PbcGateway, UnitCapExceeded, UnknownTransaction, logged_units_used
 
 TOKEN = "secret-test-token"
 SETTINGS = Settings(token=TOKEN, gemini_keys=[], base_url="https://pbc.test")
@@ -358,3 +358,169 @@ def test_document_id_cannot_leave_the_documents_folder(data_dir):
     assert doc.path.parent == data_dir / "practice" / "documents"
     assert not (data_dir / "practice" / "state" / "evil__invoice.pdf").exists()
     assert doc.document_id == "../../state/evil"  # the id itself is kept as the API gave it; only the file name is cleaned
+
+
+def test_sending_intent_is_flushed_to_disk_before_post(data_dir):
+    api = FakeApi()
+    log_path = data_dir / "practice" / "state" / "pbc.jsonl"
+    on_disk_during_post: list[dict] = []
+
+    def check_disk_then_respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pbc"):
+            on_disk_during_post.extend(json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines())
+        return api(request)
+
+    gw = PbcGateway("practice", SETTINGS, unit_cap=10, transport=httpx.MockTransport(check_disk_then_respond))
+    gw.request(["GJ-1"])
+
+    [intent] = on_disk_during_post
+    [post_req] = [r for r in api.calls if r.url.path.endswith("/pbc")]
+    assert intent["status"] == "sending" and intent["units"] == 0 and intent["entry_ids"] == ["GJ-1"]
+    assert intent["idempotency_key"] == post_req.headers["Idempotency-Key"]
+    raw_lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert [r["status"] for r in raw_lines] == ["sending", "ready"]
+    assert raw_lines[0]["idempotency_key"] == raw_lines[1]["idempotency_key"]
+    assert len(gw.log()) == 1 and gw.log()[0]["status"] == "ready"
+    assert logged_units_used("practice") == 1
+
+
+def test_lost_response_across_runs_reuses_persisted_idempotency_key(data_dir):
+    from auditclue.replay import _load_oracle
+
+    first_keys: list[str] = []
+
+    def drop_all(request: httpx.Request) -> httpx.Response:
+        first_keys.append(request.headers["Idempotency-Key"])
+        raise httpx.ReadTimeout("answer lost", request=request)
+
+    gw1 = PbcGateway("practice", SETTINGS, unit_cap=10, transport=httpx.MockTransport(drop_all))
+    with pytest.raises(PbcError, match="ReadTimeout"):
+        gw1.request(["GJ-1"])
+
+    assert len(first_keys) == 5 and len(set(first_keys)) == 1
+    assert not gw1.held("GJ-1")
+    assert gw1.units_used() == 0 and logged_units_used("practice") == 0
+
+    # A new gateway instance in a fresh run sees GJ-1 is still unheld and reuses the exact persisted key
+    api = FakeApi()
+    reborn = gateway(api)
+    assert not reborn.held("GJ-1")
+    docs = reborn.request(["GJ-1"])
+
+    assert len(docs) == 2 and reborn.held("GJ-1")
+    assert reborn.units_used() == 1 and logged_units_used("practice") == 1
+    [resume_post] = [r for r in api.calls if r.url.path.endswith("/pbc")]
+    assert resume_post.headers["Idempotency-Key"] == first_keys[0]
+    log_path = data_dir / "practice" / "state" / "pbc.jsonl"
+    raw_lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert [r["status"] for r in raw_lines] == ["sending", "ready"]
+    oracle = _load_oracle(log_path)
+    assert oracle["GJ-1"]["status"] == "ready" and len(oracle["GJ-1"]["documents"]) == 2
+
+
+def test_exhausted_5xx_keeps_idempotency_key_for_next_run():
+    fail_api = FakeApi()
+    fail_api.pbc_responses = [httpx.Response(503, json={"code": "STORAGE", "retryable": True})] * 5
+    gw1 = gateway(fail_api)
+    with pytest.raises(PbcError, match="503"):
+        gw1.request(["GJ-1"])
+    first_key = fail_api.calls[0].headers["Idempotency-Key"]
+    assert not gw1.held("GJ-1")
+
+    ok_api = FakeApi()
+    gw2 = gateway(ok_api)
+    gw2.request(["GJ-1"])
+    [resume_post] = [r for r in ok_api.calls if r.url.path.endswith("/pbc")]
+    assert resume_post.headers["Idempotency-Key"] == first_key
+    assert gw2.units_used() == 1
+
+
+def test_definitive_4xx_rejection_closes_pending_key(data_dir):
+    bad_api = FakeApi()
+    bad_api.pbc_responses = [httpx.Response(401, json={"code": "UNAUTHORIZED", "message": "expired"})]
+    with pytest.raises(PbcError, match="401"):
+        gateway(bad_api).request(["GJ-1"])
+    rejected_key = bad_api.calls[0].headers["Idempotency-Key"]
+
+    ok_api = FakeApi()
+    gateway(ok_api).request(["GJ-1"])
+    [fresh_post] = [r for r in ok_api.calls if r.url.path.endswith("/pbc")]
+    assert fresh_post.headers["Idempotency-Key"] != rejected_key
+    assert TOKEN not in (data_dir / "practice" / "state" / "pbc.jsonl").read_text(encoding="utf-8")
+
+
+def test_torn_ready_tail_recovers_with_sending_idempotency_key(data_dir):
+    log_path = data_dir / "practice" / "state" / "pbc.jsonl"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    sending = {
+        "at": "2026-12-14T18:00:00+00:00",
+        "dataset": "practice",
+        "documents": [],
+        "entry_ids": ["GJ-1"],
+        "idempotency_key": "k-persisted-before-crash",
+        "status": "sending",
+        "unavailable": [],
+        "units": 0,
+    }
+    log_path.write_text(json.dumps(sending) + '\n{"at": "2026-12-14', encoding="utf-8")
+    assert logged_units_used("practice") == 0
+
+    api = FakeApi()
+    gw = gateway(api)
+    assert not gw.held("GJ-1")
+    gw.request(["GJ-1"])
+
+    [post_req] = [r for r in api.calls if r.url.path.endswith("/pbc")]
+    assert post_req.headers["Idempotency-Key"] == "k-persisted-before-crash"
+    raw_lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert [r["status"] for r in raw_lines] == ["sending", "ready"]
+    reborn = gateway(api)
+    assert reborn.held("GJ-1") and reborn.units_used() == 1
+
+
+def test_408_and_409_keep_idempotency_key_open_for_next_run():
+    t408_api = FakeApi()
+    t408_api.pbc_responses = [httpx.Response(408, json={"code": "TIMEOUT"})] * 5
+    with pytest.raises(PbcError, match="408"):
+        gateway(t408_api).request(["GJ-1"])
+    keys_408 = [r.headers["Idempotency-Key"] for r in t408_api.calls if r.url.path.endswith("/pbc")]
+    assert len(keys_408) == 5 and len(set(keys_408)) == 1
+
+    ok_api = FakeApi()
+    gateway(ok_api).request(["GJ-1"])
+    [resume_408] = [r for r in ok_api.calls if r.url.path.endswith("/pbc")]
+    assert resume_408.headers["Idempotency-Key"] == keys_408[0]
+
+    t409_api = FakeApi()
+    t409_api.pbc_responses = [httpx.Response(409, json={"code": "IN_PROGRESS"})]
+    with pytest.raises(PbcError, match="409"):
+        gateway(t409_api).request(["GJ-2"])
+    key_409 = t409_api.calls[0].headers["Idempotency-Key"]
+
+    ok_api2 = FakeApi()
+    gateway(ok_api2).request(["GJ-2"])
+    [resume_409] = [r for r in ok_api2.calls if r.url.path.endswith("/pbc")]
+    assert resume_409.headers["Idempotency-Key"] == key_409
+
+
+def test_unclosed_sending_is_reserved_against_total_cap_until_resolved():
+    ok_api = FakeApi()
+    gateway(ok_api, unit_cap=5, total_cap=2).request(["GJ-1"])
+
+    def drop_all(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("answer lost", request=request)
+
+    gw_drop = PbcGateway("practice", SETTINGS, unit_cap=5, total_cap=2, transport=httpx.MockTransport(drop_all))
+    with pytest.raises(PbcError, match="ReadTimeout"):
+        gw_drop.request(["GJ-2"])
+
+    # GJ-1 (1 confirmed unit) + GJ-2 (1 unclosed in-flight unit) = 2: a fresh GJ-3 must be blocked by total_cap=2
+    fresh_api = FakeApi()
+    gw_next = gateway(fresh_api, unit_cap=5, total_cap=2)
+    with pytest.raises(UnitCapExceeded, match="unresolved in-flight"):
+        gw_next.request(["GJ-3"])
+    assert fresh_api.calls == []
+
+    # Retrying GJ-2 itself reuses its persisted key and is allowed within total_cap=2
+    assert len(gw_next.request(["GJ-2"])) == 2
+    assert gw_next.units_used() == 2

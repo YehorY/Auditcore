@@ -30,6 +30,7 @@ from auditclue.case_config import CaseConfig, load_case_config
 from auditclue.config import case_dir
 from auditclue.gemini import MessageReader
 from auditclue.ingest import ingest, open_db
+from auditclue.pbc import _parse_log
 from auditclue.s0_ingest import check_ingest
 from auditclue.s1_normalize import normalize
 from auditclue.s2_rules import run_rules
@@ -40,12 +41,8 @@ from auditclue.sql import quote, rows
 def _load_oracle(pbc_log: Path) -> dict[str, dict]:
     """Map entry_number -> cached pbc.jsonl line from an existing offline PBC log."""
     oracle: dict[str, dict] = {}
-    if not pbc_log.is_file():
-        return oracle
-    for line in pbc_log.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        rec = json.loads(line)
+    entries, _, _ = _parse_log(pbc_log)
+    for rec in entries:
         for eid in rec.get("entry_ids", []):
             oracle.setdefault(eid, rec)
     return oracle
