@@ -3,7 +3,7 @@
     S0 ingest      raw files -> ledger_lines, entries, record tables (+ integrity checks)
     S1 normalize   memo parsing -> entry_parties, subjects, persons, person_roles
     S2 rules       free-data signals -> flags
-    S3 hypotheses  flags grouped by subject, capped points, look-alikes, candidates
+    S3 hypotheses  flags grouped by subject, points with diminishing returns, look-alikes, candidates
     S4 prioritize  ranking (simple or TOPSIS) + coverage-first request plan
     S5 acquire     buy planned entries through the PBC gateway (cache only unless live=True)
     S6 read        parse held documents: fields, roles, messages, interest links, Gemini message signals

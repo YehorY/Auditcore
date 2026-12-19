@@ -113,7 +113,7 @@ def build_actor_groups(db: chs.Session, cfg: CaseConfig) -> list[dict]:
     db.query(f"DROP TABLE IF EXISTS {TABLE}")
     db.query(f"CREATE TABLE {TABLE} (group_id String, person_id String, scheme LowCardinality(String), "
              "hypotheses Array(String), n_hypotheses UInt32, roles Array(String), distinctive_roles Array(String), "
-             "distinctive UInt8, why String, points Int64, exposure Float64) ENGINE = MergeTree ORDER BY group_id")
+             "distinctive UInt8, why String, points Float64, exposure Float64) ENGINE = MergeTree ORDER BY group_id")
     values = []
     for (sch, pid), g in sorted(groups.items()):
         if len(g["hypotheses"]) < least:
@@ -122,7 +122,7 @@ def build_actor_groups(db: chs.Session, cfg: CaseConfig) -> list[dict]:
         values.append(
             f"({quote(sch + '|' + pid)}, {quote(pid)}, {quote(sch)}, {_arr(hs)}, {len(hs)}, {_arr(sorted(g['roles']))}, "
             f"{_arr(sorted(g['distinctive_roles']))}, {int(bool(g['distinctive_roles']))}, {quote('; '.join(g['why']))}, "
-            f"{sum(int(hyp[h]['points']) for h in hs)}, {round(sum(hyp[h]['exposure'] for h in hs), 2)})")
+            f"{round(sum(float(hyp[h]['points']) for h in hs), 2)}, {round(sum(hyp[h]['exposure'] for h in hs), 2)})")
     for i in range(0, len(values), 500):
         db.query(f"INSERT INTO {TABLE} VALUES " + ", ".join(values[i:i + 500]))
     return rows(db, "SELECT group_id, person_id, scheme, hypotheses, n_hypotheses, roles, distinctive_roles, distinctive, "

@@ -4,9 +4,9 @@ Each rule is one SELECT returning (entry_number, subject_id, detail). A rule run
 company policies and rule parameters it needs exist; otherwise it is listed as disabled with the reason.
 Rules only flag. They never decide who is responsible; that needs documents (S5-S7).
 
-    level 1  statistical oddity            (points 1, at most 2 per hypothesis)
-    level 2  control or policy violation   (points 3, at most 6)
-    level 3  pattern indicating intent     (points 9, no cap)
+    level 1  statistical oddity            (points 1; every further one counts less, below 3 in total)
+    level 2  control or policy violation   (points 3; every further one counts less, below 9 in total)
+    level 3  pattern indicating intent     (points 9; every further one counts less)
     source   registry (free company records) | history (the ledger) -- independence is by source
 """
 

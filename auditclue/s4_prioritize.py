@@ -13,7 +13,7 @@ Multi-criteria ranking belongs to the grey zone only; obvious cases and known lo
     excluded  declared interest, counter-evidence (delegation, household) or only clerks involved: not planned
 
 Grey-zone orthogonal criteria (tier leakage and collinear duplicates removed):
-    points    capped rule evidence strength
+    points    rule evidence strength (evidence_scale: diminishing inside a level)
     exposure  log1p(exposure) materiality
     linked    log1p(linked) multi-hypothesis leverage
     density   log1p(flags) repeat / volume signal

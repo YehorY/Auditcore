@@ -33,12 +33,11 @@ from chdb import session as chs
 from auditclue.case_config import CaseConfig
 from auditclue.actors import build_actor_groups
 from auditclue.checks import CheckList
+from auditclue.evidence_scale import points as evidence_points
 from auditclue.feedback import by_person, load as load_feedback
 from auditclue.sql import columns, quote, rows, table_exists
 
 OUTPUT_TABLES = ("evidence", "findings")
-LEVEL_POINTS = {1: 1, 2: 3, 3: 9}
-CAPS = {1: 2, 2: 6}
 # Document evidence fields that establish an objective documentary contradiction (not merely a routine workflow role)
 CONTRADICTION_FIELDS = {
     "account", "address", "registry", "off_master_account", "claim_above_receipt",
@@ -86,12 +85,11 @@ def _arr(values) -> str:
     return "[" + ", ".join(quote(str(v)) for v in values) + "]"
 
 
-def _points(levels_by_rule: dict[str, int]) -> int:
+def _points(levels_by_rule: dict[str, int]) -> float:
     by_level = defaultdict(int)
     for level in levels_by_rule.values():
-        if level in LEVEL_POINTS:
-            by_level[level] += LEVEL_POINTS[level]
-    return sum(min(v, CAPS.get(level, v)) for level, v in by_level.items())
+        by_level[level] += 1
+    return evidence_points(by_level)
 
 
 def _alnum_tokens(text: str) -> str:
@@ -783,7 +781,7 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
     )
     db.query(
         "CREATE TABLE findings (finding_id String, hypothesis_id String, person_id String, name String, title String, "
-        "roles Array(String), basis Array(String), components Array(String), points UInt32, sources Array(String), "
+        "roles Array(String), basis Array(String), components Array(String), points Float64, sources Array(String), "
         "verification_status LowCardinality(String), failed_checks Array(String), state LowCardinality(String), "
         "transaction_ids Array(String), document_ids Array(String), reasoning String, exposure Float64) "
         "ENGINE = MergeTree ORDER BY finding_id"

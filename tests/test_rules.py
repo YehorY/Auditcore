@@ -96,19 +96,19 @@ def test_delegation_coverage_is_counted(run):
     assert s2["metrics"]["over_limit_covered_by_delegation"] == 1
 
 
-def test_hypotheses_points_are_capped_per_level(run):
+def test_hypotheses_points_diminish_within_a_level(run):
     got = {r["hypothesis_id"]: (r["points"], r["rules"]) for r in query("SELECT hypothesis_id, points, rules FROM hypotheses")}
     assert got == {
-        "person:p-003": (6, ["approval_over_limit", "self_approval"]),
+        "person:p-003": (5.49, ["approval_over_limit", "self_approval"]),
         "person:p-004": (9, ["payroll_after_final_pay"]),
-        "person:p-005": (6, ["expense_below_second_approval", "staff_paid_outside_payroll"]),
+        "person:p-005": (5.49, ["expense_below_second_approval", "staff_paid_outside_payroll"]),
         "person:p-007": (4, ["payroll_fixed_above_norm", "payroll_new_hire"]),  # new hire, fixed pay 2.5x the norm
         "counterparty:shadow agency": (3, ["unregistered_payee"]),
         "counterparty:declared agency": (3, ["unregistered_payee"]),
-        "counterparty:quick supplier co": (2, ["fast_payment", "off_cycle_payment"]),  # two level-1 rules, capped at 2
-        "counterparty:known supplier co": (6, ["duplicate_amount", "payment_without_invoice"]),
+        "counterparty:quick supplier co": (1.83, ["fast_payment", "off_cycle_payment"]),  # two level-1 rules: 1 + 0.83
+        "counterparty:known supplier co": (5.49, ["duplicate_amount", "payment_without_invoice"]),
         "counterparty:big customer inc": (4, ["period_end_reversal", "sales_without_shipment"]),
-        "counterparty:split supplier co": (6, ["duplicate_amount", "split_purchases"]),
+        "counterparty:split supplier co": (5.49, ["duplicate_amount", "split_purchases"]),
         "counterparty:repair co": (1, ["capitalised_from_repair_supplier"]),
     }
 
@@ -223,7 +223,7 @@ def test_s7_ready_findings_need_a_document_link_and_independent_sources(run):
     assert shadow["transaction_ids"] == ["E14"] and shadow["document_ids"] == ["doc-a2"]
     assert "doc-a2" in shadow["reasoning"] and 50 <= len(shadow["reasoning"]) <= 4000
     assert f["counterparty:quick supplier co|p-005"]["state"] == "STRONG_CANDIDATE"
-    assert f["counterparty:quick supplier co|p-005"]["points"] == 11  # two level-1 rules capped at 2, + 9
+    assert f["counterparty:quick supplier co|p-005"]["points"] == 10.83  # two level-1 rules (1 + 0.83) + 9
 
 
 def test_s7_gate_and_checks_explain_failures(run):

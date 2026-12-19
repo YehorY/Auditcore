@@ -1,14 +1,15 @@
-"""S3 hypotheses: group flags by subject, score them on the capped scale, attach candidate people.
+"""S3 hypotheses: group flags by subject, score them on the evidence scale, attach candidate people.
 
 A hypothesis is "something is wrong with this subject": one counterparty (supplier, customer, payee) or one
 person (approver, payroll employee, claimant). All rules that flag the subject feed it, so independent rules
-corroborate each other. Points use the capped scale, counted per distinct rule (a rule firing on 300 entries
+corroborate each other. Points use evidence_scale, counted per distinct rule (a rule firing on 300 entries
 counts once):
 
-    points = min(2, 1 x level-1 rules) + min(6, 3 x level-2 rules) + 9 x level-3 rules
+    points = sum over levels of base x 0.83^(k(k+1)/2) for its k-th rule (k = 0, 1, ...), base 1 / 3 / 9
 
-Levels 1 and 2 together can never exceed 8 points, so no amount of oddities adds up to an accusation; only
-documents (level 4, later stages) can make a review candidate.
+However many rules of one level fire, they stay below one rule of the next level. Levels add up, so several level-2 rules
+plus oddities can pass one level-3 rule in the ranking; points only order document requests. Only documents (later
+stages) can make a review candidate.
 
 Look-alikes are recorded, not removed: a counterparty that an employee declared an interest in (disclosures
 register) keeps its flags, with `declared_by` set, so S4 can lower its priority and the reviewer sees why.
@@ -19,6 +20,7 @@ role is preparer: keying entries is not responsibility.
 
 from chdb import session as chs
 
+from auditclue.evidence_scale import BASE, level_points, points_sql
 from auditclue.checks import CheckList
 from auditclue.sql import rows, table_exists
 
@@ -54,7 +56,7 @@ def build_hypotheses(db: chs.Session) -> dict:
         "  arraySort(groupArray(rule_id)) AS rules, arraySort(groupUniqArray(sch)) AS schemes, "
         "  arraySort(groupUniqArray(toString(src))) AS sources, "
         "  countIf(lvl = 1) AS l1_rules, countIf(lvl = 2) AS l2_rules, countIf(lvl = 3) AS l3_rules, "
-        "  least(2, countIf(lvl = 1)) + least(6, 3 * countIf(lvl = 2)) + 9 * countIf(lvl = 3) AS points, "
+        "  " + points_sql({1: "countIf(lvl = 1)", 2: "countIf(lvl = 2)", 3: "countIf(lvl = 3)"}) + " AS points, "
         "  max(lvl) AS max_level, sum(n) AS flags FROM r GROUP BY subject_type, subject_id), "
         "size AS (SELECT he.hypothesis_id AS hypothesis_id, count() AS entries, sum(e.amount) AS exposure, "
         "  min(e.posting_date) AS first_date, max(e.posting_date) AS last_date "
@@ -97,8 +99,10 @@ def build_hypotheses(db: chs.Session) -> dict:
     flag_total = rows(db, "SELECT count() AS n FROM flags")[0]["n"]
     grouped = rows(db, "SELECT sum(flags) AS n FROM hypotheses")[0]["n"] or 0
     checks.error("every_flag_in_one_hypothesis", flag_total == grouped, f"{flag_total} flags, {grouped} grouped")
-    over_cap = rows(db, "SELECT count() AS n FROM hypotheses WHERE points - 9 * l3_rules > 8")[0]["n"]
-    checks.error("levels_1_and_2_capped_at_8", over_cap == 0, f"{over_cap} hypotheses exceed the cap")
+    most = rows(db, "SELECT max(l1_rules) AS a, max(l2_rules) AS b FROM hypotheses")[0]
+    checks.error("many_weak_signals_stay_below_one_of_the_next_level",
+                 level_points(1, int(most["a"] or 0)) < BASE[2] and level_points(2, int(most["b"] or 0)) < BASE[3],
+                 f"at most {most['a']} level-1 and {most['b']} level-2 rules on one hypothesis")
     no_people = rows(
         db, "SELECT hypothesis_id FROM hypotheses LEFT ANTI JOIN candidates ON candidates.hypothesis_id = hypotheses.hypothesis_id"
     )
