@@ -175,10 +175,13 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
         roles[(c["hypothesis_id"], c["person_id"])] |= set(c["roles"])
     doc_role_rows = rows(db, "SELECT document_id, entry_number, person_id, person_name, role FROM doc_roles")
     doc_entries = defaultdict(set)  # (hypothesis, person) -> entries whose documents name the person
+    active_entries = defaultdict(set)  # (hypothesis, person) -> entries whose documents show the person acting, not just processing
     for r in doc_role_rows:
         for h in entry_hyps.get(r["entry_number"], ()):
             roles[(h, r["person_id"])].add(f"doc:{r['role']}")
             doc_entries[(h, r["person_id"])].add(r["entry_number"])
+            if f"doc:{r['role']}" in ACTIVE_ARRANGEMENT_ROLES:
+                active_entries[(h, r["person_id"])].add(r["entry_number"])
             if r["role"] in control_roles:
                 add(h, r["person_id"], "supporting", "document", 2, f"{r['person_name']} named as '{r['role']}' in {doc_kind.get(r['document_id'], 'document')}",
                     r["entry_number"], r["document_id"], r["role"])
@@ -417,12 +420,17 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
                           "toString(toDate(valid_to)) AS d2, scope FROM delegations"):
             windows[d["pid"]].append((d["d1"], d["d2"], d["scope"]))
     ruled = defaultdict(list)
+    # A control rule accuses an approver, so its flag is a breach only on entries the ledger says this person approved:
+    # a false flag on somebody else's entry must not supply the missing parts of the gate.
     control_flagged_entries: dict[str, set[str]] = defaultdict(set)
-    for r in rows(db, "SELECT f.subject_id AS p, f.entry_number AS e, toString(en.posting_date) AS d FROM flags AS f "
+    for r in rows(db, "SELECT f.subject_id AS p, f.entry_number AS e, toString(en.posting_date) AS d, "
+                      "(f.subject_id, f.entry_number) IN (SELECT person_id, entry_number FROM person_roles WHERE role = 'approver') "
+                      "AS approved FROM flags AS f "
                       "INNER JOIN entries AS en ON en.entry_number = f.entry_number WHERE f.subject_type = 'person' "
                       f"AND f.rule_id IN ({', '.join(quote(r) for r in sorted(control_rules)) or quote('')})"):
         ruled[r["p"]].append(r)
-        control_flagged_entries[r["p"]].add(r["e"])
+        if r["approved"]:
+            control_flagged_entries[r["p"]].add(r["e"])
     broad_scopes = tuple(
         s.strip().lower() for s in cfg.rule("self_approval").get("broad_delegation_scopes", list(DEFAULT_BROAD_SCOPES)) if str(s).strip()
     )
@@ -566,7 +574,7 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
         if "interested_party" in rs:
             basis.append("interested_party")
         is_subject = hyp["subject_type"] == "person" and hyp["subject_id"] == p
-        ruled_breach = (is_subject and bool(rules_on_h & control_rules)) or bool(control_flagged_entries.get(p, set()) & set(entries))
+        ruled_breach = bool(control_flagged_entries.get(p, set()) & set(entries))
         documented_breach = any(r.startswith("doc:") and r[4:] in control_roles for r in rs) or ("doc:proxy_approval_recorded" in rs)
         p_windows = windows.get(p, [])
         p_approved = approved_entries.get((h, p), set())
@@ -682,6 +690,16 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             or bool(subject_action_docs.get((h, p)))
             or has_personal_breach
         )
+        # Contradicted acts: entries where the person acted AND a document contradicts the books. A level-2 contradiction (a price,
+        # a missing time record) has to repeat on such entries: counting the lead's other entries would let false flags turn one
+        # odd document into a habit. A level-3 one (the money went to an unknown account) is enough once.
+        contradicted = {3: set(), 2: set()}
+        for e in support:
+            if e["source"] == "document" and e["field"] in CONTRADICTION_FIELDS and e["entry_number"] in active_entries[(h, p)]:
+                contradicted[3 if e["level"] >= 3 else 2].add(e["entry_number"])
+        contradicted_acts = (
+            len(contradicted[2] | contradicted[3]) >= min_repeat or (bool(contradicted[3]) and len(own_entries) >= min_repeat)
+        )
         has_knowledge = (
             bool(msg_labels_here & KNOWLEDGE_MSG_LABELS)
             or ("interested_party" in basis and (has_non_routine_action or not require_action_interest))
@@ -689,7 +707,7 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             or ("self-acceptance" in doc_fields_here)
             or ("claim_above_receipt" in doc_fields_here and "beneficiary" in basis)
             or (len(personal_non_interest_contra) >= 2 and "interested_party" not in basis)
-            or (bool(rs & ACTIVE_ARRANGEMENT_ROLES) and has_contradiction and len(own_entries) >= min_repeat and "interested_party" not in basis)
+            or (contradicted_acts and "interested_party" not in basis)
         )
         components = [
             name for name, ok in (

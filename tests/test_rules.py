@@ -1403,3 +1403,98 @@ def test_s7_fallback_resolves_disclosure_via_supplier_id_and_punctuation(tmp_pat
     )
     assert found and found[0]["state"] == "SUSPICION"
     assert any("declared an interest in Falvard Systems Inc" in fc for fc in found[0]["failed_checks"])
+
+
+@pytest.mark.parametrize(
+    ("holder", "holder_name", "false_flags", "breach"),
+    [
+        # Rex approved nothing: over-limit flags on him are a false alarm and may not turn an account link into an accusation
+        ("p-007", "Rex Newcomer", ["E19", "E20", "E21"], False),
+        # Gil really approved E14 above his limit (flagged by the rules themselves): the breach stands
+        ("p-003", "Gil Ledger", [], True),
+    ],
+)
+def test_control_flag_is_a_breach_only_for_the_approver(tmp_path, monkeypatch, holder, holder_name, false_flags, breach):
+    """A colleague's pay goes to an account the person holds (a document fact). Whether that becomes READY depends on the
+    control breach, and a control-rule flag proves one only on entries the person approved."""
+    monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
+    case = tmp_path / "practice"
+    (case / "raw").mkdir(parents=True)
+    with open(S2 / "ledger.csv", "rb") as src, gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    for sub in ("records", "state", "documents"):
+        shutil.copytree(S2 / sub, case / sub)
+    cfg = load_case_config("practice", S2 / "case.toml")
+    run_pipeline("practice", ("S0", "S1", "S2"), cfg=cfg)
+    db = open_db("practice")
+    try:
+        for e in false_flags:
+            db.query("INSERT INTO flags (flag_key, rule_id, scheme, level, source, subject_type, subject_id, entry_number, detail) VALUES "
+                     f"('noise:{e}', 'approval_over_limit', 'self_or_over_limit', 2, 'registry', 'person', '{holder}', '{e}', 'false alarm')")
+    finally:
+        db.close()
+    run_pipeline("practice", ("S3", "S4", "S5", "S6"), cfg=cfg)
+    db = open_db("practice")
+    try:
+        db.query(
+            "INSERT INTO interest_links (person_id, person_name, subject_key, subject_name, link_type, value, household, payee_document, "
+            f"entry_number, person_document, in_subjects) VALUES ('p-004', 'Erin Owner', '{holder_name.lower()}', '{holder_name}', 'account', "
+            "'ACCT-900', 0, 'doc-c1', 'E21', '', 0)"
+        )
+    finally:
+        db.close()
+    run_pipeline("practice", ("S7",), cfg=cfg)
+    found = query(f"SELECT state, basis, components FROM findings WHERE finding_id = 'person:{holder}|{holder}'")
+    assert found, "the account link must still produce a finding"
+    assert {"contradiction", "benefit_or_motive"} <= set(found[0]["components"]), "the document fact itself must survive"
+    assert ("approver_with_control_breach" in found[0]["basis"]) is breach
+    assert (found[0]["state"] == "READY_FOR_REVIEW") is breach
+
+
+@pytest.mark.parametrize(("contradicted", "ready"), [(1, False), (2, True)])
+def test_repetition_counts_contradicted_acts_not_flagged_entries(tmp_path, monkeypatch, contradicted, ready):
+    """Bob requested both wires to an unregistered payee. Knowledge by repetition needs the contradiction itself (order terms
+    shorter than the invoice terms) on two of his orders; one such order plus another flagged entry is not a habit."""
+    monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
+    case = tmp_path / "practice"
+    (case / "raw").mkdir(parents=True)
+    ledger = ("Entry number,Line,Line ID,Parent line ID,Posting date,Source,Document number,Memo,Account,Debit,Credit,"
+              "Preparer,Approver,Status,Company,Company code,Preparer ID,Approver ID\n")
+    log = []
+    (case / "documents").mkdir()
+    (case / "state").mkdir()
+    for i, en in enumerate(("E97", "E98")):
+        for line, (account, debit, credit) in enumerate((("OFFICE 001", "1500.00", ""), ("CASH 001", "", "1500.00")), 1):
+            ledger += (f"{en},{line},L-{en}{line},L-{en}{line},05/1{i}/2025,General,{en},Wire payment - Shadow Agency per agreement,{account},"
+                       f"{debit},{credit},Ann Clerk,Bob Controller,posted,Example Co,EX1,p-001,p-002\n")
+        docs = []
+        for kind, days, extra in (("purchase_order", 5 if i < contradicted else 30, "Requested by"), ("supplier_invoice", 30, "")):
+            doc = f"doc-{kind[:2]}{en}"
+            docs.append({"document_id": doc, "filename": f"{kind}-{en[1:]}.html", "content_type": "text/html"})
+            who = f"<div class='cell'><div class='lb'>{extra}</div><div class='vl'>Bob Controller (p-002)</div></div>" if extra else ""
+            (case / "documents" / f"{doc}__{kind}-{en[1:]}.html").write_text(
+                f"<html><body><div class='fx'>{who}<div class='cell'><div class='lb'>Payment terms</div><div class='vl'>{days} days</div></div>"
+                "</div></body></html>", encoding="utf-8")
+        log.append(json.dumps({"entry_ids": [en], "units": 1, "documents": docs, "unavailable": []}))
+    with gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        dst.write(ledger.encode("utf-8"))
+    shutil.copytree(S2 / "records", case / "records")
+    (case / "state" / "pbc.jsonl").write_text("\n".join(log) + "\n", encoding="utf-8")
+    run_pipeline("practice", cfg=load_case_config("practice", S2 / "case.toml"))
+    found = query("SELECT state, basis, components FROM findings WHERE finding_id = 'counterparty:shadow agency|p-002'")
+    assert found and "requester" in found[0]["basis"]
+    assert "contradiction" in found[0]["components"]
+    assert ("knowledge" in found[0]["components"]) is ready
+    assert found[0]["state"] == ("READY_FOR_REVIEW" if ready else "STRONG_CANDIDATE")
+
+
+def test_one_strong_contradiction_on_an_own_act_is_enough(run):
+    """p-002 requested E09 and the money went to an account that is not on the supplier's master record (level 3). Unlike a
+    level-2 contradiction it does not have to repeat."""
+    found = query("SELECT state, basis, components FROM findings WHERE finding_id = 'counterparty:known supplier co|p-002'")
+    strong = query("SELECT DISTINCT entry_number FROM evidence WHERE hypothesis_id = 'counterparty:known supplier co' AND field = 'off_master_account'")
+    assert [r["entry_number"] for r in strong] == ["E09"], "one contradicted entry only"
+    assert found[0]["basis"] == ["requester"]
+    assert "knowledge" in found[0]["components"] and found[0]["state"] == "READY_FOR_REVIEW"
