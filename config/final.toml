@@ -303,7 +303,9 @@ link_bonus = 0.25
 declared_factor = 0.5
 plan_size = 10
 horizon = 120                 # scaled for 20 culprits across a larger ledger (practice used 35-45 for 6 culprits)
-stop_floor = 0.10             # marginal-EV floor: cut bottom tail while preserving 3-4pt wire/ghost-payroll leads
+# "dynamic": a lead is planned while its score is at least the price of a unit = spent share of the budget x share of inspected leads
+# no document confirmed x their mean quality. A number is a fixed threshold. Measured in benchmarks/dynamic_limits/RESULTS.md.
+stop_floor = "dynamic"
 max_dry_units = 25            # batch-size invariant dry-stop floor (requires >=25 consecutive dry units before halting)
 dynamic_reliability = true
 reliability_prior = 2.0

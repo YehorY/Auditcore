@@ -285,6 +285,26 @@ def _dynamic_reliability(
     return rel, scheme_stats
 
 
+def unit_price(spent: int, budget: int, inspected: list[str], confirmed: set[str], score: dict[str, float], reliability: dict[str, float]) -> float:
+    """What a lead must be worth to be planned: spent share of the budget x share of inspected leads no document confirmed x their
+    mean score at reliability 1. Free while nothing is read or everything confirms; near the end of a dry search a lead must be
+    as good as the average one already bought."""
+    if not inspected or budget <= 0:
+        return 0.0
+    dry = sum(h not in confirmed for h in inspected) / len(inspected)
+    quality = sum(score[h] / reliability[h] for h in inspected) / len(inspected)
+    return min(1.0, spent / budget) * dry * quality
+
+
+def _confirmed(db: chs.Session) -> set[str]:
+    """Hypotheses with a documentary contradiction or level-3 document evidence and nothing that clears them."""
+    if not table_exists(db, "evidence"):
+        return set()
+    fields = ", ".join(quote(f) for f in sorted(CONTRADICTION_FIELDS))
+    return {r["h"] for r in rows(db, "SELECT hypothesis_id AS h FROM evidence GROUP BY h HAVING countIf(kind = 'counter') = 0 AND "
+                                     f"countIf(kind = 'supporting' AND source = 'document' AND (level >= 3 OR field IN ({fields}))) > 0")}
+
+
 def _score_hypotheses(
     hyps: list[dict],
     tiers: dict[str, str],
@@ -388,7 +408,8 @@ def prioritize(
     params = cfg.prioritize
     plan_size = int(plan_size_override if plan_size_override is not None else params.get("plan_size", 15))
     horizon = int(params.get("horizon", 3 * plan_size))
-    stop_floor = float(params.get("stop_floor", 0.0))
+    dynamic_stop = params.get("stop_floor", 0.0) == "dynamic"
+    stop_floor = 0.0 if dynamic_stop else float(params.get("stop_floor", 0.0))
 
     hyps = rows(
         db,
@@ -439,6 +460,9 @@ def prioritize(
                         reliability[h] = round(max(r_min, reliability[h] * damp), 4)
     score, result, used_bounds = _score_hypotheses(
         hyps, tiers, reliability, params, bounds=reference_bounds, similar=similar)
+    if dynamic_stop:
+        budget = min(int(cfg.acquire[k]) for k in ("unit_cap", "total_unit_cap") if k in cfg.acquire) if {"unit_cap", "total_unit_cap"} & set(cfg.acquire) else 0
+        stop_floor = unit_price(len(held), budget, [h for h in score if subject_held.get(h, 0) > 0 and tiers[h] != "excluded"], _confirmed(db), score, reliability)
     info = {h["hypothesis_id"]: h for h in hyps}
     # Tier first, then EV score; deterministic tie-breaks.
     rank_tier = (lambda h: int(tiers[h] == "excluded")) if single else (lambda h: TIER_ORDER[tiers[h]])
@@ -527,7 +551,7 @@ def prioritize(
         "method": result.method,
         "criteria_used": result.used,
         "criteria_dropped": result.dropped,
-        "stop_floor": stop_floor,
+        "stop_floor": round(stop_floor, 4),
         "reference_bounds": ([round(float(x), 4) for x in used_bounds[0]], [round(float(x), 4) for x in used_bounds[1]])
         if used_bounds is not None else None,
         "reliability_by_scheme": scheme_stats,

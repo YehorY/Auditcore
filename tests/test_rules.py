@@ -883,7 +883,7 @@ def test_final_toml_loads_cleanly_with_cumulative_total_unit_cap():
     final_cfg = load_case_config("final")
     assert int(final_cfg.acquire["total_unit_cap"]) >= int(final_cfg.acquire["unit_cap"]) > 0
     assert final_cfg.acquire["allow_final"] is False
-    assert float(final_cfg.prioritize["stop_floor"]) > 0.0
+    assert final_cfg.prioritize["stop_floor"] == "dynamic"  # a price per unit from the case, not a fixed number
 
 
 def test_all_three_interest_gate_bypasses_are_blocked(tmp_path, monkeypatch):
