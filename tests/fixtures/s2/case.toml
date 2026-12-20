@@ -122,6 +122,11 @@ goods_account_like = "%Product sales%"
 [rules.staff_paid_outside_payroll]
 [rules.off_cycle_payment]
 payment_patterns = ["ap_payment"]
+[rules.result_lifted_by_journal]
+# journals that raise profit without an outside party; the sources are those where a person writes the entry
+sources = ["General", "Inventory", "Property"]
+balance_accounts = '(^|[ ])(CASH|AR|AP|INVENTORY [0-9]+|FIXED ASSET|BUILDINGS|LAND|ACCUM DEPR|ACCRUED[A-Z ]*|PREPAID|RESERVE[A-Z ]*|PROVISION[A-Z ]*|LOAN|CAPITAL|SHARE [A-Z]+|DIVIDENDS PAYABLE|SALES TAX|WH PAYABLE)([ ]|$)'
+cash_accounts = '(^|[ ])CASH [0-9]+'
 [rules.capitalised_from_repair_supplier]
 asset_account_like = "%FIXED ASSET%"
 repair_account_like = "%REPAIRS%"
@@ -187,6 +192,11 @@ price_tolerance = 0.2                       # PO unit price more than 20% above 
 master_account_kinds = ["vendor_master"]    # supplier accounts on record (change notices are added too)
 paid_account_kinds = ["payment_instruction", "payment_confirmation", "wire_instruction"]
 max_documents = 20
+
+# Second path, for frauds on the reported result (no money reaches the person). Never READY: the best state is STRONG_CANDIDATE.
+[verify.result_route]
+enabled = true
+support_kinds = ["asset_record", "supplier_invoice", "purchase_order", "goods_receipt", "supplier_contract_file", "contract_file", "stock_count_sheet", "property_purchase_file", "loan_notice", "rent_invoice"]
 
 # --- Actor layer (S4 planning, S7 basis) ----------------------------------------------------------------
 # One scheme run by one person appears as many hypotheses; group them by the person who acted across them.

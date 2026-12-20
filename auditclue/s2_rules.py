@@ -286,6 +286,29 @@ def _capitalised_from_repair_supplier(cfg, db):
     )
 
 
+def _result_lifted_by_journal(cfg, db):
+    """A journal that raises profit with no outside party behind it: debit balance sheet, credit profit and loss, no cash line, and
+    not the reversal of an earlier entry of the same amount on the same accounts. Costs moved to assets, reserves released,
+    stock counted up: the books claim an event that only the company itself vouches for. Documents must show the support."""
+    p = cfg.rule("result_lifted_by_journal")
+    balance = f"match(account, {quote(p['balance_accounts'])})"
+    return (
+        f"WITH l AS (SELECT entry_number AS en, any(toString(source)) AS src, any(posting_date) AS d, "
+        "any(if(approver_id != '', approver_id, preparer_id)) AS person, "
+        f"round(sumIf(toFloat64(debit) - toFloat64(credit), {balance}), 2) AS bs, "
+        f"round(sumIf(toFloat64(credit) - toFloat64(debit), NOT {balance}), 2) AS pl, "
+        f"countIf(match(account, {quote(p['cash_accounts'])})) AS cash, "
+        f"arraySort(groupUniqArrayIf(account, NOT {balance})) AS pl_accounts FROM ledger_lines GROUP BY entry_number), "
+        "earlier AS (SELECT pl_accounts, -pl AS amount, min(d) AS d FROM l WHERE pl < 0 GROUP BY pl_accounts, amount) "
+        "SELECT l.en AS entry_number, l.person AS subject_id, "
+        "format('journal raises the result by {}: credit {}, no cash and no earlier entry it reverses', toString(l.pl), "
+        "arrayStringConcat(l.pl_accounts, ', ')) AS detail "
+        "FROM l LEFT JOIN earlier AS o ON o.pl_accounts = l.pl_accounts AND o.amount = l.pl "
+        f"WHERE l.src IN {_in(p['sources'])} AND l.pl > 0 AND l.bs > 0 AND l.cash = 0 AND l.person != '' "
+        "AND (o.amount = 0 OR o.d > l.d)"
+    )
+
+
 def _off_cycle_payment(cfg, db):
     days = [WEEKDAYS[str(d).lower()] for d in cfg.policy("payment_run_weekdays")]
     return (
@@ -371,6 +394,8 @@ RULES = (
     Rule("staff_paid_outside_payroll", "staff_payment", 2, "registry", "person", _staff_paid_outside_payroll, ("subjects",)),
     Rule("capitalised_from_repair_supplier", "costs_as_assets", 1, "history", "counterparty", _capitalised_from_repair_supplier,
          needs_params=("invoice_patterns", "asset_account_like", "repair_account_like")),
+    Rule("result_lifted_by_journal", "reported_result", 2, "history", "person", _result_lifted_by_journal, (),
+         needs_params=("balance_accounts", "cash_accounts", "sources")),
     Rule("off_cycle_payment", "off_cycle_payment", 1, "history", "counterparty", _off_cycle_payment,
          needs_policies=("payment_run_weekdays",), needs_params=("payment_patterns",)),
 )

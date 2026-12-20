@@ -35,6 +35,7 @@ from auditclue.actors import build_actor_groups
 from auditclue.checks import CheckList
 from auditclue.evidence_scale import points as evidence_points
 from auditclue.feedback import by_person, load as load_feedback
+from auditclue.result_route import examine as examine_result_route
 from auditclue.sql import columns, quote, rows, table_exists
 
 OUTPUT_TABLES = ("evidence", "findings")
@@ -454,6 +455,12 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
     # 2c. Document facts (portal patterns): off-master account, short PO terms, price above standard, ghost signs
     for fact in _document_facts(db, params, entry_hyps, hyps):
         add(**fact)
+    # 2d. Frauds on the reported result: a separate path that never gives READY (result_route.py)
+    result_facts, result_verdicts = examine_result_route(db, params, {e: {doc_kind[d] for d in ds} for e, ds in docs_by_entry.items()})
+    for fact in result_facts:
+        add(**fact)
+    for key in result_verdicts:
+        roles[key] |= set()
     for (h, p), rs in list(roles.items()):
         if {f"doc:{r}" for r in params.get("requester_roles", ["Requested by"])} & rs and \
                 {f"doc:{r}" for r in params.get("acceptor_roles", ["Accepted by"])} & rs:
@@ -741,6 +748,10 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             state = "READY_FOR_REVIEW"
         elif basis and has_contradiction and (has_benefit or "common_actor" in basis) and not counter:
             state = "STRONG_CANDIDATE"
+        elif (h, p) in result_verdicts and not counter:
+            state = "STRONG_CANDIDATE"
+            basis = [*basis, "reported_result"]
+            failed.append(f"reported-result path, for a person to decide (never READY): {result_verdicts[(h, p)]}"[:600])
         else:
             state = "SUSPICION"
         if any(a.get("correct") for a in answered):
