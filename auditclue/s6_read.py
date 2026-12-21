@@ -18,6 +18,7 @@ from pathlib import Path
 
 from chdb import session as chs
 
+from auditclue import edges
 from auditclue.case_config import CaseConfig
 from auditclue.checks import CheckList
 from auditclue.config import case_dir, load_settings
@@ -121,6 +122,13 @@ def read_documents(db: chs.Session, cfg: CaseConfig, dataset: str, reader: Messa
         "gemini": gemini,
         "interest_links_touching_hypotheses": _touching(db, links),
     }
+    edges.build_docs(db)  # what the documents say, as edges (benchmarks/edge_model/PROTOCOL.md); nothing reads it yet
+    graph = edges.coverage(db)
+    summary["metrics"]["graph"] = graph
+    checks.error("graph_keeps_every_row", graph["lost_rows"] == 0 and not graph["dangling"],
+                 f"{graph['lost_rows']} rows lost, dangling {graph['dangling']}")
+    checks.warn("graph_maps_every_table", not graph["unmapped_tables"], f"tables not in the graph: {graph['unmapped_tables']}")
+    checks.warn("sources_cite_what_exists", not graph["cites_missing"], f"citations of things the case does not hold: {graph['cites_missing']}")
     checks.raise_on_errors(summary)
     summary["checks"] = checks.as_json()
     summary["status"] = "ok"

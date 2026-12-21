@@ -14,6 +14,7 @@ not a parsing error. Responsibility is decided later; here `preparer` is only "k
 
 from chdb import session as chs
 
+from auditclue import edges
 from auditclue.case_config import GROUPS, CaseConfig, MemoPattern
 from auditclue.checks import CheckList
 from auditclue.sql import columns, count, quote, rows, table_exists
@@ -240,6 +241,7 @@ def normalize(db: chs.Session, cfg: CaseConfig) -> dict:
         "staff_paid_outside_payroll": len(paid_staff),
     }
     checks.raise_on_errors(summary)
+    edges.build_books(db)  # the books and registers as one edge table (benchmarks/edge_model/PROTOCOL.md); nothing reads it yet
     summary["checks"] = checks.as_json()
     summary["status"] = "ok"
     return summary
