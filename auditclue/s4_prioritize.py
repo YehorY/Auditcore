@@ -313,6 +313,7 @@ def _score_hypotheses(
     params: dict,
     bounds: tuple[np.ndarray, np.ndarray] | None = None,
     similar: dict[str, dict] | None = None,
+    branch: dict[str, float] | None = None,
 ) -> tuple[dict[str, float], TopsisResult, tuple[np.ndarray, np.ndarray] | None]:
     """Score hypotheses. Fixed-reference MCDA runs strictly on the grey zone; simple/legacy topsis keep full compatibility."""
     method = str(params.get("method", "hybrid_topsis_wpm"))
@@ -354,6 +355,12 @@ def _score_hypotheses(
         [[h["points"], math.log1p(max(h["exposure"], 0.0)), math.log1p(h["linked"]), math.log1p(h["flags"])] for h in grey_hyps],
         dtype=float,
     )
+    if branch is not None:
+        # How unusual the lead's branches are among their own kind (S2 `branches`): one more axis on the fixed range 0..1,
+        # weighted as the mean of the four above so that it has no number of its own
+        names, criteria = [*names, "branch"], {**criteria, "branch": True}
+        weights["branch"] = sum(weights[n] for n in GREY_CRITERIA) / len(GREY_CRITERIA)
+        g_matrix = np.column_stack([g_matrix, [branch.get(h["hypothesis_id"], 0.0) for h in grey_hyps]])
     if similar:
         # Similarity is one more benefit axis with its own fixed [0, 1] range and a capped share of the total weight
         names, criteria = [*names, "similarity"], {**criteria, "similarity": True}
@@ -370,6 +377,8 @@ def _score_hypotheses(
         domain = {"points": (3.0, max(6.0, float(g_matrix[:, 0].max())))}
         if similar:
             domain["similarity"] = (0.0, 1.0)
+        if branch is not None:
+            domain["branch"] = (0.0, 1.0)
         bounds = fit_reference_bounds(g_matrix, names, domain_bounds=domain)
     fallback = g_matrix[:, 0] * g_matrix[:, 1]
     result = MCDA_METHODS[method](g_matrix, names, weights, criteria, fallback, bounds=bounds)
@@ -459,8 +468,13 @@ def prioritize(
                 for h in g["hypotheses"]:
                     if subject_held.get(h, 0) == 0:
                         reliability[h] = round(max(r_min, reliability[h] * damp), 4)
+    branch = None
+    if params.get("branch_axis", False) and table_exists(db, "branch_entries"):
+        branch = {r["h"]: float(r["s"]) for r in rows(
+            db, "SELECT he.hypothesis_id AS h, max(b.score) AS s FROM hypothesis_entries AS he "
+                "INNER JOIN branch_entries AS be ON be.entry_number = he.entry_number INNER JOIN branches AS b ON b.object = be.object GROUP BY h")}
     score, result, used_bounds = _score_hypotheses(
-        hyps, tiers, reliability, params, bounds=reference_bounds, similar=similar)
+        hyps, tiers, reliability, params, bounds=reference_bounds, similar=similar, branch=branch)
     if dynamic_stop:
         budget = min(int(cfg.acquire[k]) for k in ("unit_cap", "total_unit_cap") if k in cfg.acquire) if {"unit_cap", "total_unit_cap"} & set(cfg.acquire) else 0
         stop_floor = unit_price(len(held), budget, [h for h in score if subject_held.get(h, 0) > 0 and tiers[h] != "excluded"], _confirmed(db), score, reliability)
@@ -733,6 +747,8 @@ def _plan(
     if not all_hyps:
         return []
     ids = "(" + ", ".join(quote(h) for h in all_hyps) + ")"
+    if len(ids) > 200_000:  # thousands of leads (one per branch) exceed the parser's default 256 KiB
+        db.query(f"SET max_query_size = {2 * len(ids) + 100_000}")
     membership = rows(
         db,
         "SELECT he.entry_number AS entry_number, groupArray(he.hypothesis_id) AS hyps, any(f.n) AS flags, "

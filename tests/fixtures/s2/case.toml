@@ -127,6 +127,10 @@ payment_patterns = ["ap_payment"]
 sources = ["General", "Inventory", "Property"]
 balance_accounts = '(^|[ ])(CASH|AR|AP|INVENTORY [0-9]+|FIXED ASSET|BUILDINGS|LAND|ACCUM DEPR|ACCRUED[A-Z ]*|PREPAID|RESERVE[A-Z ]*|PROVISION[A-Z ]*|LOAN|CAPITAL|SHARE [A-Z]+|DIVIDENDS PAYABLE|SALES TAX|WH PAYABLE)([ ]|$)'
 cash_accounts = '(^|[ ])CASH [0-9]+'
+# Every object no rule touches gets a lead through its largest entry; the `branch` axis orders them (benchmarks/branches).
+# Off here: tests/test_branches.py turns them on (the other tests pin the exact set of hypotheses).
+# [rules.uncovered_branch]
+# [rules.uncovered_branch_people]
 [rules.capitalised_from_repair_supplier]
 asset_account_like = "%FIXED ASSET%"
 repair_account_like = "%REPAIRS%"

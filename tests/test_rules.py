@@ -49,7 +49,8 @@ def test_all_stages_ok_and_every_rule_active(run):
     assert run.manifest["status"] == "ok"
     assert run.manifest["stages_done"] == ["S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7"]
     s2 = json.loads((run.path / "S2.summary.json").read_text())
-    assert {r["status"] for r in s2["metrics"]["rules"]} == {"active"}
+    # the branch leads are off in this case (tests/test_branches.py runs them)
+    assert {r["status"] for r in s2["metrics"]["rules"] if not r["rule_id"].startswith("uncovered_branch")} == {"active"}
 
 
 @pytest.fixture(scope="module")

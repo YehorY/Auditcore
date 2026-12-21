@@ -309,6 +309,62 @@ def _result_lifted_by_journal(cfg, db):
     )
 
 
+BRANCH_OBJECT = (
+    "WITH flows AS (SELECT entry_number AS en, concat('flow:', arrayStringConcat(arraySort(groupUniqArrayIf(account, toFloat64(debit) > toFloat64(credit))), '+'), "
+    "  '<-', arrayStringConcat(arraySort(groupUniqArrayIf(account, toFloat64(credit) > toFloat64(debit))), '+')) AS o FROM ledger_lines GROUP BY entry_number), "
+    "parts AS (SELECT entry_number AS en, any(subject_key) AS k, any(toString(subject_kind)) AS sk, any(employee_no) AS n FROM entry_parties GROUP BY entry_number) "
+    "SELECT e.entry_number AS entry_number, toFloat64(e.amount) AS a, toUInt32(e.posting_date) AS d, e.preparer_id AS p, e.approver_id AS ap, pa.k AS k, pa.n AS n, "
+    "multiIf(pa.k != '', concat('party:', pa.k), pa.n != '', concat('staff:', pa.n), f.o) AS object, "
+    "multiIf(pa.k != '', concat('party:', pa.sk), pa.n != '', 'staff', 'flow') AS kind "
+    "FROM entries AS e LEFT JOIN parts AS pa ON pa.en = e.entry_number LEFT JOIN flows AS f ON f.en = e.entry_number"
+)
+
+
+def build_branches(db: chs.Session) -> None:
+    """`branch_entries` (entry -> object) and `branches` (object, kind, score).
+
+    A branch is every entry about one object: a named party, else an employee, else the pair of accounts a journal moves money
+    between (debit <- credit), so that every entry has one. Its profile (total, mean amount, share self-approved, irregular dates)
+    becomes four ranks among objects of the same kind, and the score is their mean. Nothing is cut: the score only orders."""
+    db.query("DROP TABLE IF EXISTS branch_entries")
+    db.query(f"CREATE TABLE branch_entries ENGINE = MergeTree ORDER BY entry_number AS {BRANCH_OBJECT}")
+    db.query("DROP TABLE IF EXISTS branches")
+    db.query(
+        "CREATE TABLE branches ENGINE = MergeTree ORDER BY (kind, object) AS "
+        "WITH prof0 AS (SELECT object, any(kind) AS kind, sum(a) AS total, avg(a) AS mean, countIf(p != '' AND p = ap) / count() AS self, "
+        "  arrayPopFront(arrayDifference(arraySort(groupArray(d)))) AS gaps FROM branch_entries GROUP BY object), "
+        "prof AS (SELECT object, kind, total, mean, self, if(length(gaps) > 1 AND arrayAvg(gaps) > 0, "
+        "  sqrt(arrayAvg(arrayMap(x -> pow(x - arrayAvg(gaps), 2), gaps))) / arrayAvg(gaps), 0) AS rhythm FROM prof0) "
+        "SELECT object, kind, total, (percent_rank() OVER (PARTITION BY kind ORDER BY total) + percent_rank() OVER (PARTITION BY kind ORDER BY mean) "
+        "  + percent_rank() OVER (PARTITION BY kind ORDER BY self) + percent_rank() OVER (PARTITION BY kind ORDER BY rhythm)) / 4 AS score FROM prof"
+    )
+
+
+def _uncovered_branches(db, people: bool) -> str:
+    """A lead for every object no other rule touches, through its largest entry. Level 1: it only opens a lead; the order among
+    these leads comes from the `branch` axis of S4. These rules run last, so they see the flags of all others."""
+    build_branches(db)
+    subject = f"if(be.n != '', {_person_of_employee_no('be.n')}, if(be.ap != '', be.ap, be.p))" if people else "be.k"
+    return (
+        "WITH top AS (SELECT object, argMax(entry_number, (a, entry_number)) AS en FROM branch_entries GROUP BY object), "
+        "covered AS (SELECT DISTINCT be.object AS object FROM branch_entries AS be INNER JOIN flags AS f ON f.entry_number = be.entry_number) "
+        f"SELECT be.entry_number AS entry_number, {subject} AS subject_id, "
+        "format('branch {} ({}), score {} among its kind; no rule touches it', be.object, be.kind, toString(round(b.score, 3))) AS detail "
+        "FROM branch_entries AS be INNER JOIN top ON top.en = be.entry_number INNER JOIN branches AS b ON b.object = be.object "
+        "LEFT ANY JOIN persons AS ps ON ps.employee_no = be.n "
+        "WHERE be.object NOT IN (SELECT object FROM covered) AND subject_id != '' AND "
+        + ("be.kind IN ('staff', 'flow')" if people else "be.kind LIKE 'party:%'")
+    )
+
+
+def _uncovered_branch(cfg, db):
+    return _uncovered_branches(db, people=False)
+
+
+def _uncovered_branch_people(cfg, db):
+    return _uncovered_branches(db, people=True)
+
+
 def _off_cycle_payment(cfg, db):
     days = [WEEKDAYS[str(d).lower()] for d in cfg.policy("payment_run_weekdays")]
     return (
@@ -398,6 +454,9 @@ RULES = (
          needs_params=("balance_accounts", "cash_accounts", "sources")),
     Rule("off_cycle_payment", "off_cycle_payment", 1, "history", "counterparty", _off_cycle_payment,
          needs_policies=("payment_run_weekdays",), needs_params=("payment_patterns",)),
+    # last: they open leads only where no rule above looked
+    Rule("uncovered_branch", "unusual_branch", 1, "history", "counterparty", _uncovered_branch),
+    Rule("uncovered_branch_people", "unusual_branch", 1, "history", "person", _uncovered_branch_people),
 )
 
 
