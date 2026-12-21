@@ -306,6 +306,9 @@ horizon = 120                 # scaled for 20 culprits across a larger ledger (p
 # "dynamic": a lead is planned while its score is at least the price of a unit = spent share of the budget x share of inspected leads
 # no document confirmed x their mean quality. A number is a fixed threshold. Measured in benchmarks/dynamic_limits/RESULTS.md.
 stop_floor = "dynamic"
+# Whoever carried out a proven entry on a written instruction without asking: at most two more documents per person, one more entry of the
+# same proven scheme and their personnel file. Steers requests only, no state. Measured in benchmarks/accomplices/RESULTS.md (part 3).
+accomplice_followups = true
 max_dry_units = 25            # batch-size invariant dry-stop floor (requires >=25 consecutive dry units before halting)
 dynamic_reliability = true
 reliability_prior = 2.0
@@ -404,6 +407,10 @@ price_tolerance = 0.2
 master_account_kinds = ["vendor_master"]
 paid_account_kinds = ["payment_instruction", "payment_confirmation", "wire_instruction"]
 max_documents = 20
+
+# People who carried out a proven entry on a written instruction without asking: whom to ask first. Changes no state. Off: failed its placebo test.
+[verify.accomplices]
+enabled = false
 
 # Second path, for frauds on the reported result (no money reaches the person). Never READY: the best state is STRONG_CANDIDATE.
 [verify.result_route]

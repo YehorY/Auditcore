@@ -43,6 +43,7 @@ import numpy as np
 from chdb import session as chs
 
 from auditclue.actors import build_actor_groups
+from auditclue import accomplices
 from auditclue.case_config import CaseConfig
 from auditclue.checks import CheckList
 from auditclue.config import Settings
@@ -520,10 +521,16 @@ def prioritize(
     # Unlocks former payroll accounts (`bank_change_history`) and home addresses (`personnel_file`) for suspects named on
     # held vendor/wire documents without snowballing.
     profile_steps = _profile_followups(db, held, params, info, allowed_entries=allowed_entries)
+    if params.get("accomplice_followups", False):
+        # marked as possible accomplices: one more entry of the same proven scheme and their own personnel file, nothing else of their work
+        asked = {pf["person_id"] for pf in profile_steps}
+        profile_steps += _accomplice_files(db, held, asked, allowed_entries)
+        profile_steps += [{**f, "unit": f"accomplice:{f['person_id']}", "reason": f"same proven scheme: what did {f['person_id']} do on another entry"}
+                          for f in accomplices.followups(db, held, allowed_entries)]
     if single and profile_steps:
         # a personnel-file request has the place of the best lead it serves, not a queue of its own
         ranked = [(score[h], tiers[h], h, [h]) for _, h, _ in units]
-        ranked += [(max((score.get(h, 0.0) for h in pf["hyps"]), default=0.0), "profile", f"profile:{pf['person_id']}", pf["hyps"])
+        ranked += [(max((score.get(h, 0.0) for h in pf["hyps"]), default=0.0), "profile", pf.get("unit", f"profile:{pf['person_id']}"), pf["hyps"])
                    for pf in profile_steps]
         ranked.sort(key=lambda u: (-u[0], u[1] != "profile", u[2]))
         units = [(t, u, hs) for _, t, u, hs in ranked]
@@ -615,6 +622,41 @@ PROFILE_TRIGGER_ROLES = (
 )
 
 
+def _own_pay_entries(db: chs.Session, pids: list[str], held: set[str], allowed_entries: set[str] | None) -> dict[str, tuple[str, float]]:
+    """person -> (one unheld payroll or expense entry of theirs, amount): its packet carries the personnel file."""
+    pid_in = "(" + ", ".join(quote(p) for p in pids) + ")"
+    allowed_sql = ""
+    if allowed_entries is not None:
+        allowed_sql = " AND e.entry_number IN (" + (", ".join(quote(e) for e in sorted(allowed_entries)) or "''") + ")"
+    found = {}
+    for r in rows(
+        db,
+        "SELECT pr.person_id AS person_id, "
+        "argMax(e.entry_number, (toUInt8(e.source = 'Payroll'), e.posting_date)) AS entry_number, "
+        "max(toFloat64(e.amount)) AS amount FROM person_roles AS pr "
+        "INNER JOIN entries AS e ON e.entry_number = pr.entry_number "
+        f"WHERE pr.role = 'beneficiary' AND e.source IN ('Payroll', 'Expense Claims') AND pr.person_id IN {pid_in}{allowed_sql} "
+        "GROUP BY pr.person_id",
+    ):
+        if r["entry_number"] not in held:
+            found[r["person_id"]] = (r["entry_number"], r["amount"])
+    return found
+
+
+def _accomplice_files(db: chs.Session, held: set[str], asked: set[str], allowed_entries: set[str] | None) -> list[dict]:
+    """The personnel file of every marked person who has none held and is not asked for already: do they gain anything themselves?"""
+    if not table_exists(db, accomplices.TABLE) or not table_exists(db, "findings"):
+        return []
+    marks = {r["p"]: r["hs"] for r in rows(
+        db, f"SELECT a.person_id AS p, arraySort(groupUniqArray(f.hypothesis_id)) AS hs FROM {accomplices.TABLE} AS a INNER JOIN findings AS f ON f.person_id = a.source_id "
+            "WHERE f.state IN ('READY_FOR_REVIEW', 'STRONG_CANDIDATE') GROUP BY p")}
+    have = {r["p"] for r in rows(db, "SELECT DISTINCT value AS p FROM doc_fields WHERE kind IN ('personnel_file', 'bank_change_history') AND section = '' AND field = 'Person ID'")}
+    pids = sorted(set(marks) - have - asked)
+    pay = _own_pay_entries(db, pids, held, allowed_entries) if pids else {}
+    return [{"entry_number": pay[p][0], "person_id": p, "hyps": marks[p], "reason": f"personnel_file of {p}, who carried out a proven entry: an interest of their own?"}
+            for p in pids if p in pay]
+
+
 def _profile_followups(
     db: chs.Session,
     held: set[str],
@@ -646,22 +688,7 @@ def _profile_followups(
     pids = [c["person_id"] for c in cands if c["person_id"] not in have_profile]
     if not pids:
         return []
-    pid_in = "(" + ", ".join(quote(p) for p in pids) + ")"
-    allowed_sql = ""
-    if allowed_entries is not None:
-        allowed_sql = " AND e.entry_number IN (" + (", ".join(quote(e) for e in sorted(allowed_entries)) or "''") + ")"
-    payroll = {}
-    for r in rows(
-        db,
-        "SELECT pr.person_id AS person_id, "
-        "argMax(e.entry_number, (toUInt8(e.source = 'Payroll'), e.posting_date)) AS entry_number, "
-        "max(toFloat64(e.amount)) AS amount FROM person_roles AS pr "
-        "INNER JOIN entries AS e ON e.entry_number = pr.entry_number "
-        f"WHERE pr.role = 'beneficiary' AND e.source IN ('Payroll', 'Expense Claims') AND pr.person_id IN {pid_in}{allowed_sql} "
-        "GROUP BY pr.person_id",
-    ):
-        if r["entry_number"] not in held:
-            payroll[r["person_id"]] = (r["entry_number"], r["amount"])
+    payroll = _own_pay_entries(db, pids, held, allowed_entries)
     max_profiles = int(params.get("max_profile_followups_per_plan", 3))
     out = []
     for c in cands:
@@ -734,7 +761,7 @@ def _plan(
         for u in m["units"]:
             by_unit.setdefault(u, []).append(m)
     tier_of = {uid: tier for tier, uid, _ in units}
-    profile_of = {f"profile:{pf['person_id']}": pf for pf in (profile_steps or [])}
+    profile_of = {pf.get("unit", f"profile:{pf['person_id']}"): pf for pf in (profile_steps or [])}
 
     covered: set[str] = set()
     covered_held: set[str] = set()
@@ -781,7 +808,7 @@ def _plan(
             if pf["entry_number"] not in held and pf["entry_number"] not in planned_entries:
                 plan.append({"step": len(plan) + 1, "entry_number": pf["entry_number"], "units": 1, "cached": 0, "unit": uid,
                              "tier": "profile", "hypotheses": pf["hyps"], "covered_units": [uid], "groups": [],
-                             "reason": f"personnel_file of {pf['person_id']} (named on {pf['touches']} held doc role(s)); rank of the lead it serves"})
+                             "reason": pf.get("reason") or f"personnel_file of {pf['person_id']} (named on {pf['touches']} held doc role(s)); rank of the lead it serves"})
                 planned_entries.add(pf["entry_number"])
                 spent += 1
             continue

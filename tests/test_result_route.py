@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from auditclue.accomplices import followups
 from auditclue.case_config import load_case_config
 from auditclue.ingest import open_db
 from auditclue.pipeline import run_pipeline
@@ -151,3 +152,44 @@ def test_a_count_changed_after_the_count(company, changed_by, expected):
     ("Margin", 24.0, 40.0, 20_000, False)])                              # no unit named: an entry above the figure means it is no money
 def test_a_target_is_a_motive_only_if_it_fails_without_the_entry(what, target, reported, effect, expected):
     assert decisive(what, target, reported, effect, revenue=1_000_000) is expected
+
+
+def test_the_mark_of_an_accomplice_changes_no_state(company):
+    """As above, but Ann posts without asking: she is marked as a possible accomplice and still has no READY or STRONG."""
+    states, _ = company(ONE, {"E01": {"journal_voucher-1.csv": voucher(reason="per instruction")}}, [("p-003", "24.00", "24.60")],
+                        [("E01", "p-003", "p-001", "2025-03-26 18:40", "Book 1,500.00 to property. Do not wait for support.")])
+    db = open_db("practice")
+    try:
+        marks = rows(db, "SELECT person_id, source_id, entries FROM accomplices")
+    finally:
+        db.close()
+    assert states == {"p-003": "STRONG_CANDIDATE"}
+    assert marks == [{"person_id": "p-001", "source_id": "p-003", "entries": ["E01"]}]
+
+
+def asked(held, allowed=None):
+    db = open_db("practice")
+    try:
+        return [(f["person_id"], f["entry_number"]) for f in followups(db, held, allowed)]
+    finally:
+        db.close()
+
+
+def test_followup_asks_for_one_more_entry_of_the_same_scheme_and_then_stops(company):
+    """Ann posted E01 for Gil without asking. E02 and E04 are of the same proven lead and hers, E03 is Erin's, E05 her other work."""
+    ledger = (ONE + journal("E02", "06/27/2025", ASSET, COST, 2500) + journal("E03", "09/26/2025", ASSET, COST, 9000, preparer="p-004")
+              + journal("E04", "11/27/2025", ASSET, COST, 700) + journal("E05", "01/31/2025", COST, "ACCRUED 001 Accrued expenses", 8000, memo="Accrual"))
+    company(ledger, {"E01": {"journal_voucher-1.csv": voucher(reason="per instruction")}}, [("p-003", "24.00", "24.60")],
+            [("E01", "p-003", "p-001", "2025-03-26 18:40", "Book 1,500.00 to property. Do not wait for support.")])
+    assert asked({"E01"}) == [("p-001", "E02")]
+    assert asked({"E01"}, allowed={"E04", "E05"}) == [("p-001", "E04")]
+    assert asked({"E01", "E04"}) == []
+
+
+def test_followup_for_the_one_who_only_passed_it_on(company):
+    """Gil told Erin, Erin told Ann, Ann asked Erin. Erin prepared nothing: the next entry is one by Ann, the same hands."""
+    ledger = ONE + journal("E02", "06/27/2025", ASSET, COST, 2500) + journal("E03", "09/26/2025", ASSET, COST, 9000, preparer="p-003")
+    company(ledger, {"E01": {"journal_voucher-1.csv": voucher(reason="per instruction")}}, [("p-003", "24.00", "24.60")],
+            [("E01", "p-003", "p-004", "2025-03-26 18:40", "Book 1,500.00 to property."), ("E01", "p-004", "p-001", "2025-03-27 09:00", "Please post it."),
+             ("E01", "p-001", "p-004", "2025-03-27 11:30", "Is there an invoice?")])
+    assert asked({"E01"}) == [("p-004", "E02")]

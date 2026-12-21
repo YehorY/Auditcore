@@ -30,6 +30,7 @@ from collections import defaultdict
 
 from chdb import session as chs
 
+from auditclue import accomplices
 from auditclue.case_config import CaseConfig
 from auditclue.actors import build_actor_groups
 from auditclue.checks import CheckList
@@ -38,7 +39,7 @@ from auditclue.feedback import by_person, load as load_feedback
 from auditclue.result_route import examine as examine_result_route
 from auditclue.sql import columns, quote, rows, table_exists
 
-OUTPUT_TABLES = ("evidence", "findings")
+OUTPUT_TABLES = ("evidence", "findings", accomplices.TABLE)
 # Document evidence fields that establish an objective documentary contradiction (not merely a routine workflow role)
 CONTRADICTION_FIELDS = {
     "account", "address", "registry", "off_master_account", "claim_above_receipt",
@@ -808,6 +809,9 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             f"{quote(f['verification_status'])}, {_arr(f['failed_checks'])}, {quote(f['state'])}, "
             f"{_arr(f['transaction_ids'])}, {_arr(f['document_ids'])}, {quote(f['reasoning'])}, {f['exposure']!r})" for f in findings))
 
+    # Possible accomplices of the proven people: a separate table that changes nothing above (accomplices.py)
+    shown = bool(params.get("accomplices", {}).get("enabled", False))  # in the summary; the follow-up requests of S4 only need the table
+    possible = accomplices.mark(db, findings if shown or cfg.prioritize.get("accomplice_followups", False) else [], {pid: p["name"] for pid, p in persons.items()})
     ready = [f for f in findings if f["state"] == "READY_FOR_REVIEW"]
     strong = [f for f in findings if f["state"] == "STRONG_CANDIDATE"]
     held_ids = {d for ds in docs_by_entry.values() for d in ds}
@@ -819,13 +823,14 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
     checks.warn("hypotheses_with_documents", True, f"{len(covered)} of {len(hyps)} hypotheses have a document of ours")
     summary = {
         "status": "running",
-        "tables": {"evidence": len(evidence), "findings": len(findings)},
+        "tables": {"evidence": len(evidence), "findings": len(findings), accomplices.TABLE: len(possible)},
         "metrics": {
             "findings": len(findings),
             "ready_for_review": len(ready),
             "ready_persons": sorted({f["person_id"] for f in ready}),
             "strong_candidates": len(strong),
             "strong_persons": sorted({f["person_id"] for f in strong}),
+            "possible_accomplices": [{k: a[k] for k in ("person_id", "name", "source_id", "instructed_by", "entries", "link", "note")} for a in possible if shown],
             "hypotheses_with_findings": len(covered),
             "failed_checks": _count_failures(findings),
             "feedback": _evaluate(findings, feedback, persons),

@@ -193,6 +193,10 @@ master_account_kinds = ["vendor_master"]    # supplier accounts on record (chang
 paid_account_kinds = ["payment_instruction", "payment_confirmation", "wire_instruction"]
 max_documents = 20
 
+# People who carried out a proven entry on a written instruction without asking: whom to ask first. Changes no state. Off: failed its placebo test.
+[verify.accomplices]
+enabled = true
+
 # Second path, for frauds on the reported result (no money reaches the person). Never READY: the best state is STRONG_CANDIDATE.
 [verify.result_route]
 enabled = true
