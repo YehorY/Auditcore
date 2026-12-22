@@ -351,6 +351,9 @@ total_unit_cap = 220          # hard cumulative PBC unit ceiling across ALL runs
 allow_final = false           # flip to true ONLY on Sunday after S0,S1,S2 policy check passes
 
 [read]
+# A link in the documents (shared account, address, company register) opens a lead on whoever the company pays. Off: helps only when every
+# document is held, and exposes approvers to false flags (benchmarks/linked_leads).
+linked_leads = false
 gemini_model = "gemini-3.5-flash"
 gemini_kinds = ["entry_correspondence"]
 links = [

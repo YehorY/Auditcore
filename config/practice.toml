@@ -344,6 +344,9 @@ unit_cap = 40          # most units one live run may spend (practice units do no
 allow_final = false    # set true only on Sunday, for dataset "final"
 
 [read]
+# A link in the documents (shared account, address, company register) opens a lead on whoever the company pays. Off: helps only when every
+# document is held, and exposes approvers to false flags (benchmarks/linked_leads).
+linked_leads = false
 # Every document field whose value names a person ("Name (p-00123)") becomes a role named after the field.
 gemini_model = "gemini-3.5-flash"   # must be a model the key can use (2.5-flash is retired for new users)
 gemini_kinds = ["entry_correspondence"]     # documents whose message text Gemini reads
