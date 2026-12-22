@@ -879,7 +879,7 @@ def _document_facts(db: chs.Session, params: dict, entry_hyps: dict, hyps: dict)
       (worked example: paid 5 days after entry against 30-day terms); attributed to the requester
     - price_above_standard: a PO line priced above the item master's standard cost by more than `price_tolerance`
       (portal: "prices drifting up for one supplier"); attributed to the requester
-    - ghost signs: the personnel file names no manager, or held timesheets have no record for a paid month
+    - ghost signs: the personnel file names no manager (and nobody reports to the person either), or held timesheets have no record for a paid month
       (portal: ghost "with no manager, no time records, or a shared bank account")
     """
     facts: list[dict] = []
@@ -928,8 +928,9 @@ def _document_facts(db: chs.Session, params: dict, entry_hyps: dict, hyps: dict)
             fact(r["entry_number"], pid, 2, f"item {r['item']} ordered at {price:.2f}, standard cost {cost:.2f} "
                  f"(+{(price / cost - 1):.0%})" + (f"; requested by {pname} ({pid})" if pid else ""), r["document_id"], "price_above_standard")
 
+    # Somebody others report to is the head of the company, not a ghost: a ghost has no manager and no reports.
     for r in rows(db, "SELECT document_id, entry_number FROM doc_fields WHERE kind = 'personnel_file' AND section = '' "
-                      "AND field = 'Person ID' AND document_id NOT IN (SELECT document_id FROM doc_fields WHERE kind = 'personnel_file' "
+                      "AND field = 'Person ID' AND value NOT IN (SELECT manager FROM persons WHERE manager != '') AND document_id NOT IN (SELECT document_id FROM doc_fields WHERE kind = 'personnel_file' "
                       "AND field = 'Manager' AND lowerUTF8(trimBoth(value)) NOT IN ('', '-', 'none recorded'))"):
         fact(r["entry_number"], "", 2, "personnel file names no manager", r["document_id"], "no_manager")
     held = rows(db, "SELECT t.entry_number AS entry_number, t.document_id AS document_id, pid.value AS person_id, "
