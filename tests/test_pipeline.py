@@ -4,9 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from auditclue.api import app
 from auditclue.case_config import load_case_config
 from auditclue.checks import InvariantError
 from auditclue.ingest import open_db
@@ -171,15 +169,3 @@ def test_s1_requires_registry_tables(case, cfg):
         run_pipeline("practice", S01, cfg=cfg)
 
 
-def test_api_serves_runs_summaries_and_table_previews(case, cfg):
-    run = run_pipeline("practice", S01, cfg=cfg)
-    client = TestClient(app)
-
-    assert client.get("/health").json() == {"status": "ok"}
-    assert [m["run_id"] for m in client.get("/datasets/practice/runs").json()] == [run.run_id]
-    assert client.get(f"/datasets/practice/runs/{run.run_id}/stages/S1").json()["status"] == "ok"
-    preview = client.get(f"/datasets/practice/runs/{run.run_id}/stages/S1/tables/subjects", params={"limit": 2}).json()
-    assert len(preview["rows"]) == 2
-    assert client.get(f"/datasets/practice/runs/{run.run_id}/stages/S1/tables/ledger_lines").status_code == 404
-    assert client.get("/datasets/practice/runs/..%2F..%2Fetc/stages/S1").status_code in (400, 404)
-    assert client.get("/datasets/nope/runs").status_code == 404

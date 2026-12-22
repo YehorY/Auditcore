@@ -1,4 +1,4 @@
-"""An order in which to look at the people on the leads (benchmarks/two_roles, part 2). It decides nothing: states come from the gate only.
+"""An order in which to look at the people on the leads (docs/experiments/two_roles, part 2). It decides nothing: states come from the gate only.
 
 Everybody on a lead is ranked twice, by criteria that belong to one role each:
 

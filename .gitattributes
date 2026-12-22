@@ -1,0 +1,2 @@
+# Fixtures are data, not code: keep them out of the GitHub language statistics.
+tests/fixtures/** linguist-vendored

@@ -1,4 +1,4 @@
-"""No manager in the personnel file is a sign of a ghost, unless people report to that person (benchmarks/no_manager/PROTOCOL.md)."""
+"""No manager in the personnel file is a sign of a ghost, unless people report to that person (docs/experiments/no_manager/PROTOCOL.md)."""
 
 import gzip
 import shutil

@@ -957,8 +957,8 @@ def test_all_three_interest_gate_bypasses_are_blocked(tmp_path, monkeypatch):
     assert f["transaction_ids"] == ["E72", "E73"]
 
 
-def test_s2_detects_stale_policy_mismatch_against_real_practice_policy_htmls(tmp_path, monkeypatch):
-    """Tests all 6 mutations against the REAL practice policy HTMLs (which contain CSS `--hw:500` and `60pt` in `<style>`):
+def test_s2_detects_stale_policy_mismatch_against_policy_htmls(tmp_path, monkeypatch):
+    """Tests all 6 mutations against policy HTMLs whose `<style>` contains the misleading `--hw:500` and `60pt`:
     1) Second approval 500 -> 750: error
     2) Receipt required 60 -> 25: error
     3) Payment runs + Friday: error
@@ -967,9 +967,7 @@ def test_s2_detects_stale_policy_mismatch_against_real_practice_policy_htmls(tmp
     6) Renamed/missing policy file: warning only (does NOT fail S2)."""
     from auditclue.checks import InvariantError
 
-    real_policy_dir = Path(__file__).parents[1] / "data" / "practice" / "records" / "policy"
-    if not real_policy_dir.is_dir():
-        pytest.skip("data/practice/records/policy not present")
+    policy_dir = S2.parent / "policy"
 
     monkeypatch.setenv("AUDIT_CLUE_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("AUDIT_CLUE_ENV_FILE", raising=False)
@@ -983,9 +981,9 @@ def test_s2_detects_stale_policy_mismatch_against_real_practice_policy_htmls(tmp
     def reset_policies():
         if (case / "records" / "policy").exists():
             shutil.rmtree(case / "records" / "policy")
-        shutil.copytree(real_policy_dir, case / "records" / "policy")
+        shutil.copytree(policy_dir, case / "records" / "policy")
 
-    # Baseline: unmodified real practice HTMLs pass S0-S2 cleanly
+    # Baseline: unmodified HTMLs pass S0-S2 cleanly
     reset_policies()
     ok_run = run_pipeline("final", ("S0", "S1", "S2"), cfg=final_cfg)
     assert ok_run.manifest["status"] == "ok"

@@ -1,4 +1,4 @@
-"""One edge table for every source (benchmarks/edge_model/PROTOCOL.md, step 1).
+"""One edge table for every source (docs/experiments/edge_model/PROTOCOL.md, step 1).
 
 Every fact of the case becomes a row of `edges` (src -> dst, layer, role, time, amount, value, entry, document) between rows of
 `nodes` (id, type, attrs). Entries are nodes: the Z axis of the cube. Each row of a source table carries its origin (table, row

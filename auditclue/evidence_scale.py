@@ -6,7 +6,7 @@
 The loss itself grows, so each level has a limit: 2.97 for level 1, 8.92 for level 2. However many signals of one level there
 are, they stay below one signal of the next level. A constant loss has no useful limit (at 10% four level-2 signals outweigh
 a level-3 one), and the hard caps used before made every lead above them equal. 17% is the mildest whole-percent loss with
-this property. Measured in benchmarks/stacking/RESULTS.md.
+this property. Measured in docs/experiments/stacking/RESULTS.md.
 """
 
 BASE = {1: 1.0, 2: 3.0, 3: 9.0}

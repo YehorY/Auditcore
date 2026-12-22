@@ -1,7 +1,7 @@
 [project]
 name = "auditclue"
 version = "0.1.0"
-description = "Audit Clue: an auditor's investigation backend"
+description = "Search and verification pipeline for fraud audits with paid document requests"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -9,8 +9,6 @@ dependencies = [
     "httpx",
     "pydantic>=2",
     "google-genai",
-    "fastapi",
-    "uvicorn",
     "python-dotenv",
     "pypdf>=7.2.0",
 ]

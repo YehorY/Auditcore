@@ -291,7 +291,7 @@ payment_patterns = ["ap_payment"]
 sources = ["General", "Inventory", "Property"]
 balance_accounts = '(^|[ ])(CASH|AR|AP|INVENTORY [0-9]+|FIXED ASSET|BUILDINGS|LAND|ACCUM DEPR|ACCRUED[A-Z ]*|PREPAID|RESERVE[A-Z ]*|PROVISION[A-Z ]*|LOAN|CAPITAL|SHARE [A-Z]+|DIVIDENDS PAYABLE|SALES TAX|WH PAYABLE)([ ]|$)'
 cash_accounts = '(^|[ ])CASH [0-9]+'
-# Every object no rule touches gets a lead through its largest entry; the `branch` axis orders them (benchmarks/branches).
+# Every object no rule touches gets a lead through its largest entry; the `branch` axis orders them (docs/experiments/branches).
 # Off until measured: uncomment both, and set branch_axis = true in [prioritize].
 # [rules.uncovered_branch]
 # [rules.uncovered_branch_people]
@@ -308,10 +308,10 @@ declared_factor = 0.5
 plan_size = 10
 horizon = 120                 # scaled for 20 culprits across a larger ledger (practice used 35-45 for 6 culprits)
 # "dynamic": a lead is planned while its score is at least the price of a unit = spent share of the budget x share of inspected leads
-# no document confirmed x their mean quality. A number is a fixed threshold. Measured in benchmarks/dynamic_limits/RESULTS.md.
+# no document confirmed x their mean quality. A number is a fixed threshold. Measured in docs/experiments/dynamic_limits/RESULTS.md.
 stop_floor = "dynamic"
 # Whoever carried out a proven entry on a written instruction without asking: at most two more documents per person, one more entry of the
-# same proven scheme and their personnel file. Steers requests only, no state. Measured in benchmarks/accomplices/RESULTS.md (part 3).
+# same proven scheme and their personnel file. Steers requests only, no state. Measured in docs/experiments/accomplices/RESULTS.md (part 3).
 accomplice_followups = true
 max_dry_units = 25            # batch-size invariant dry-stop floor (requires >=25 consecutive dry units before halting)
 dynamic_reliability = true
@@ -352,7 +352,7 @@ allow_final = false           # flip to true ONLY on Sunday after S0,S1,S2 polic
 
 [read]
 # A link in the documents (shared account, address, company register) opens a lead on whoever the company pays. Off: helps only when every
-# document is held, and exposes approvers to false flags (benchmarks/linked_leads).
+# document is held, and exposes approvers to false flags (docs/experiments/linked_leads).
 linked_leads = false
 gemini_model = "gemini-3.5-flash"
 gemini_kinds = ["entry_correspondence"]
@@ -416,7 +416,7 @@ paid_account_kinds = ["payment_instruction", "payment_confirmation", "wire_instr
 max_documents = 20
 
 # People who carried out a proven entry on a written instruction without asking: listed in the S7 summary as involved, to be questioned. Not a
-# finding and no sign of guilt (ordinary staff do so as often: benchmarks/accomplices); changes no state. On since benchmarks/two_roles.
+# finding and no sign of guilt (ordinary staff do so as often: docs/experiments/accomplices); changes no state. On since docs/experiments/two_roles.
 [verify.accomplices]
 enabled = true
 

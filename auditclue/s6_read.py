@@ -122,7 +122,7 @@ def read_documents(db: chs.Session, cfg: CaseConfig, dataset: str, reader: Messa
         "gemini": gemini,
         "interest_links_touching_hypotheses": _touching(db, links),
     }
-    edges.build_docs(db)  # what the documents say, as edges (benchmarks/edge_model/PROTOCOL.md); read by linked_leads
+    edges.build_docs(db)  # what the documents say, as edges (docs/experiments/edge_model/PROTOCOL.md); read by linked_leads
     graph = edges.coverage(db)
     summary["metrics"]["graph"] = graph
     checks.error("graph_keeps_every_row", graph["lost_rows"] == 0 and not graph["dangling"],

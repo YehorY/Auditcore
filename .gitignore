@@ -1,10 +1,5 @@
-docs/
-data/*
-!data/practice/
+data/
 .env
-data/practice/db/
 .venv/
 __pycache__/
-data/practice/runs/
-
 .idea/

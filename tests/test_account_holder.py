@@ -1,4 +1,4 @@
-"""Whose account the pay goes to is what the bank's record says (benchmarks/account_holder/PROTOCOL.md)."""
+"""Whose account the pay goes to is what the bank's record says (docs/experiments/account_holder/PROTOCOL.md)."""
 
 import gzip
 import shutil

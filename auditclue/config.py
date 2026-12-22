@@ -7,7 +7,7 @@ from dotenv import dotenv_values
 from pydantic import BaseModel
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DATASETS = ("practice", "final")
+DATASETS = ("practice", "final", "demo")
 CASE_SUBDIRS = ("raw", "records", "documents", "db", "state")
 DEFAULT_BASE_URL = "https://audit-clue.exe.xyz"
 

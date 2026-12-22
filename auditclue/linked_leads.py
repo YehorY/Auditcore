@@ -1,4 +1,4 @@
-"""A link in the graph opens a lead (benchmarks/linked_leads/PROTOCOL.md).
+"""A link in the graph opens a lead (docs/experiments/linked_leads/PROTOCOL.md).
 
 The rules of S2 look at entries; some schemes leave nothing odd there (rent at the agreed price to the approver's spouse). The papers
 bought for other leads may still show that a person is tied to somebody the company pays. Every link path of `patterns.INTEREST`

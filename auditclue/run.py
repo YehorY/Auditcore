@@ -195,15 +195,45 @@ def cmd_replay(args: argparse.Namespace) -> None:
         )
 
 
-def cmd_serve(args: argparse.Namespace) -> None:
-    import uvicorn
+def cmd_demo(args: argparse.Namespace) -> None:
+    """Run every stage on the invented company of tests/fixtures/s2, with its documents already held. No network, no keys."""
+    import gzip
+    import logging
+    import shutil
 
-    uvicorn.run("auditclue.api:app", host=args.host, port=args.port)
+    from auditclue.case_config import load_case_config
+    from auditclue.config import REPO_ROOT, case_dir
+    from auditclue.ingest import open_db
+    from auditclue.pipeline import run_pipeline
+    from auditclue.sql import rows
+
+    logging.getLogger("pypdf").setLevel(logging.CRITICAL)  # one of the invented documents is an empty PDF
+    source = REPO_ROOT / "tests" / "fixtures" / "s2"
+    case = case_dir("demo")
+    with open(source / "ledger.csv", "rb") as src, gzip.open(case / "raw" / "ledger.csv.gz", "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    for folder in ("records", "documents", "state"):
+        shutil.copytree(source / folder, case / folder, dirs_exist_ok=True)
+    run = run_pipeline("demo", cfg=load_case_config("demo", source / "case.toml"))
+    db = open_db("demo")
+    try:
+        leads = rows(db, "SELECT count() AS n FROM hypotheses")[0]["n"]
+        found = rows(db, "SELECT f.person_id AS id, any(p.name) AS name, any(f.state) AS state, groupUniqArray(f.finding_id) AS leads FROM findings AS f "
+                         "LEFT JOIN persons AS p ON p.person_id = f.person_id WHERE f.state IN ('READY_FOR_REVIEW', 'STRONG_CANDIDATE') "
+                         "GROUP BY f.person_id, f.state ORDER BY state, id")
+    finally:
+        db.close()
+    print(f"run {run.run_id} {run.manifest['status']}: {leads} leads")
+    for r in found:
+        print(f"  {r['state']:<17} {r['name']} ({r['id']}): {', '.join(sorted(x.rsplit('|', 1)[0] for x in r['leads']))}")
+    print(f"details: python -m auditclue.run show demo {run.run_id}")
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="auditclue")
     commands = parser.add_subparsers(dest="command", required=True)
+    demo_parser = commands.add_parser("demo", help="run all stages on a small invented company (offline)")
+    demo_parser.set_defaults(func=cmd_demo)
     ingest_parser = commands.add_parser("ingest", help="load ledger and records into chDB")
     ingest_parser.add_argument("dataset", choices=DATASETS)
     ingest_parser.set_defaults(func=cmd_ingest)
@@ -259,10 +289,6 @@ def main(argv: list[str] | None = None) -> None:
     replay_parser.add_argument("--source-dir", help="optional source AUDIT_CLUE_DATA_DIR containing cached pbc.jsonl")
     replay_parser.add_argument("--json", action="store_true", help="print full JSON report")
     replay_parser.set_defaults(func=cmd_replay)
-    serve_parser = commands.add_parser("serve", help="serve the read-only API")
-    serve_parser.add_argument("--host", default="127.0.0.1")
-    serve_parser.add_argument("--port", type=int, default=8000)
-    serve_parser.set_defaults(func=cmd_serve)
     args = parser.parse_args(argv)
     args.func(args)
 

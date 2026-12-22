@@ -1,4 +1,4 @@
-"""match: a pattern written as data, compiled to SQL over the graph (benchmarks/edge_model/PROTOCOL.md, tool 3).
+"""match: a pattern written as data, compiled to SQL over the graph (docs/experiments/edge_model/PROTOCOL.md, tool 3).
 
 A pattern is a list of steps. A step reads one table of the graph (`edges` or `nodes`), keeps the rows its filter allows (SQL over
 the alias `e`), and binds variables to expressions over its row (`e.src`, `e.dst`, `e.document`, `KEY(e.value)` ...). A variable bound

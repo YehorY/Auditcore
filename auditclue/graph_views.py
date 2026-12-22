@@ -1,4 +1,4 @@
-"""Unfold: the tables the S2 rules read, rebuilt from `nodes` and `edges` alone (benchmarks/edge_model/PROTOCOL.md, step 1b).
+"""Unfold: the tables the S2 rules read, rebuilt from `nodes` and `edges` alone (docs/experiments/edge_model/PROTOCOL.md, step 1b).
 
 `project(db)` writes them into the database `graph`. Running the unchanged rules there (`USE graph`) and comparing their flags with
 the ones from the source tables shows whether the edge table carries every column and every meaning the rules use. Where a column has

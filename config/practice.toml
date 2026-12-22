@@ -298,7 +298,7 @@ payment_patterns = ["ap_payment"]
 sources = ["General", "Inventory", "Property"]
 balance_accounts = '(^|[ ])(CASH|AR|AP|INVENTORY [0-9]+|FIXED ASSET|BUILDINGS|LAND|ACCUM DEPR|ACCRUED[A-Z ]*|PREPAID|RESERVE[A-Z ]*|PROVISION[A-Z ]*|LOAN|CAPITAL|SHARE [A-Z]+|DIVIDENDS PAYABLE|SALES TAX|WH PAYABLE)([ ]|$)'
 cash_accounts = '(^|[ ])CASH [0-9]+'
-# Every object no rule touches gets a lead through its largest entry; the `branch` axis orders them (benchmarks/branches).
+# Every object no rule touches gets a lead through its largest entry; the `branch` axis orders them (docs/experiments/branches).
 # Off until measured: uncomment both, and set branch_axis = true in [prioritize].
 # [rules.uncovered_branch]
 # [rules.uncovered_branch_people]
@@ -345,7 +345,7 @@ allow_final = false    # set true only on Sunday, for dataset "final"
 
 [read]
 # A link in the documents (shared account, address, company register) opens a lead on whoever the company pays. Off: helps only when every
-# document is held, and exposes approvers to false flags (benchmarks/linked_leads).
+# document is held, and exposes approvers to false flags (docs/experiments/linked_leads).
 linked_leads = false
 # Every document field whose value names a person ("Name (p-00123)") becomes a role named after the field.
 gemini_model = "gemini-3.5-flash"   # must be a model the key can use (2.5-flash is retired for new users)
@@ -425,7 +425,7 @@ paid_account_kinds = ["payment_instruction", "payment_confirmation", "wire_instr
 max_documents = 20
 
 # People who carried out a proven entry on a written instruction without asking: listed in the S7 summary as involved, to be questioned. Not a
-# finding and no sign of guilt (ordinary staff do so as often: benchmarks/accomplices); changes no state. On since benchmarks/two_roles.
+# finding and no sign of guilt (ordinary staff do so as often: docs/experiments/accomplices); changes no state. On since docs/experiments/two_roles.
 [verify.accomplices]
 enabled = true
 

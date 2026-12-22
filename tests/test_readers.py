@@ -52,21 +52,27 @@ def test_pdf_is_left_for_a_reader_not_guessed():
     assert read_html("<html></html>").fields == []
 
 
-def test_real_practice_pdfs_are_parsed_by_pypdf():
-    practice_docs = Path(__file__).parents[1] / "data" / "practice" / "documents"
-    payslip = practice_docs / "doc-8f818be65b94edd1e6c8__payslip-12322.pdf"
-    reg = practice_docs / "doc-694792b5b1e5a271c1c3__registry_extract-REG-12480740.pdf"
-    if not payslip.is_file() and not reg.is_file():
-        pytest.skip("practice PDF documents not present in data/practice/documents")
-    if payslip.is_file():
-        doc = read_document(payslip, "application/pdf")
-        assert doc.status == "parsed"
-        got = fields(doc)
-        assert any(k[2].lower() == "paid to account" for k in got)
-    if reg.is_file():
-        doc = read_document(reg, "application/pdf")
-        assert doc.status == "parsed"
-        assert len(doc.fields) >= 3
+def _pdf(path, lines):
+    """A one-page PDF with a line of text per item."""
+    text = " ".join(f"({line}) Tj T*" for line in lines)
+    stream = f"BT /F1 12 Tf 14 TL 40 800 Td {text} ET"
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+               f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = "%PDF-1.4\n", []
+    for i, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{body}\nendobj\n"
+    table = "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    path.write_bytes(f"{out}xref\n0 6\n0000000000 65535 f \n{table}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{len(out)}\n%%EOF\n".encode("latin-1"))
+    return path
+
+
+def test_pdf_with_text_is_parsed_by_pypdf(tmp_path):
+    doc = read_document(_pdf(tmp_path / "payslip.pdf", ["Date 2025-04-05", "Paid to account: US12-3456", "Entity: Acme Corp"]), "application/pdf")
+    assert doc.status == "parsed"
+    got = {k[2]: v for k, v in fields(doc).items()}
+    assert got["Paid to account"] == "US12-3456" and got["Entity"] == "Acme Corp"
 
 
 def test_read_pdf_raises_loudly_when_pypdf_missing(monkeypatch):

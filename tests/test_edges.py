@@ -1,4 +1,4 @@
-"""The edge table (benchmarks/edge_model/PROTOCOL.md, step 1a): every row of every source is in it, nothing points nowhere, and a loss is caught."""
+"""The edge table (docs/experiments/edge_model/PROTOCOL.md, step 1a): every row of every source is in it, nothing points nowhere, and a loss is caught."""
 
 import gzip
 import shutil
