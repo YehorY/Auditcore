@@ -1,25 +1,26 @@
-# audit_core
+# Auditcore
 
-audit_core is a deterministic search and verification pipeline for fraud audits in which every request for supporting documents is paid. It reads a company's
+Auditcore is a deterministic search and verification pipeline for fraud audits in which every request for supporting documents is paid. It reads a company's
 general ledger and registers, decides which documents to request, and checks which employees the documents prove to be involved. Search and proof are strictly
 separated: noisy signals only control the order of purchases, and a person is named by an isolated gate that relies on documents. The project was started at the Audit Clue
 hackathon (Cortea, November 2026) and developed further after it.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph free["Free search"]
+        direction LR
         A["S0–S1<br/>load and normalise"] --> B["S2–S3<br/>rules open leads"]
     end
     subgraph loop["Paid loop"]
+        direction LR
         C["S4<br/>rank the leads"] --> D["S5<br/>request documents"]
     end
     subgraph proof["Proof"]
-        E["S6<br/>read"] --> F["S7<br/>verify each person"]
-        F --> G["S8<br/>sent by a human"]
+        direction LR
+        E["S6<br/>read"] --> F["S7<br/>verify each person"] --> G["S8<br/>sent by a human"]
     end
-    B --> C
-    D --> E
-    F -- "what the documents confirmed or did not" --> C
+    free -- "leads" --> loop
+    loop <-- "documents go down, what they confirmed goes back to the ranking" --> proof
 ```
 
 The rules mark suspicious transactions and group them into leads, one per supplier or employee. The highest leads get their documents, and the result of reading them changes the
@@ -124,7 +125,7 @@ where $b$ is 1, 3 or 9 and $n$ is the number of rules of that level.
 
 **Stopping point.** A lead gets a request only if its score is above
 
-$$\frac{\mathrm{spent}}{\mathrm{budget}} \cdot \frac{\mathrm{unconfirmed\ leads}}{\mathrm{checked\ leads}} \cdot \overline{S / R}$$
+$$\frac{\mathrm{spent}}{\mathrm{budget}} \cdot \frac{\mathrm{unconfirmed\ leads}}{\mathrm{checked\ leads}} \cdot \mathrm{mean}(S / R)$$
 
 The last factor is the average score of the checked leads without their reliability. The threshold is zero at the start and rises when money is spent without results.
 
