@@ -282,15 +282,18 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
     # 2. Interest links
     redirected = defaultdict(set)  # person P -> staff Q who holds P's account
     interest_acct_eff: dict[tuple[str, str], str] = {}  # (h, p) -> earliest bank-change effective date for linked account
-    # Verified staff account owners from account_holder / bank_change_history (resolves direction on symmetric staff links)
-    account_owners: dict[str, set[str]] = defaultdict(set)
+    # Who holds an account (resolves direction on symmetric staff links): the employees the bank's record names. The change history lists
+    # whose pay was sent there, victims included, so it speaks only where the bank's record names no employee.
+    named: dict[str, dict[str, set[str]]] = {"account_holder": defaultdict(set), "bank_change_history": defaultdict(set)}
     if table_exists(db, "doc_links"):
-        for r in rows(db, "SELECT value_key, name_key FROM doc_links WHERE kind IN ('account_holder', 'bank_change_history') "
+        for r in rows(db, "SELECT kind, value_key, name_key FROM doc_links WHERE kind IN ('account_holder', 'bank_change_history') "
                           "AND link_type = 'account' AND party = 'staff'"):
             owner_pid = staff_by_key.get(r["name_key"]) or (r["name_key"] if r["name_key"] in persons else None)
             vk = re.sub(r"[^a-z0-9]+", "", (r["value_key"] or "").lower())
             if owner_pid and vk:
-                account_owners[vk].add(owner_pid)
+                named[r["kind"]][vk].add(owner_pid)
+    bank_owners = named["account_holder"]
+    account_owners = {**named["bank_change_history"], **bank_owners}
     suppliers_by_id: dict[str, str] = {}
     if table_exists(db, "suppliers") and {"supplier_id", "name"} <= set(columns(db, "suppliers")):
         for sr in rows(db, "SELECT supplier_id, name FROM suppliers WHERE supplier_id != ''"):
@@ -352,6 +355,8 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             # Resolve true direction when symmetric staff links exist: who actually owns the account?
             v_key = re.sub(r"[^a-z0-9]+", "", link["value"].lower())
             owners = account_owners.get(v_key, set())
+            if link["link_type"] == "account" and v_key in bank_owners and not {p, q} & owners:
+                continue  # the bank names somebody else: both had their pay sent to that person's account
             if link["link_type"] == "account" and (p in owners) and (q not in owners):
                 pay_emp, holder_emp = q, p
                 pay_label = f"{link['subject_name']} ({q})"
