@@ -7,7 +7,7 @@ too. What tells is the direction. Starting from a person the gate has already pr
     carried    Q prepared the entry, or wrote about it to a third person afterwards (relayed the instruction)
     quenched   Q asked the sender a question about it afterwards: "is there an invoice behind this?"
 
-Off by default (`[verify.accomplices] enabled`). In ordinary work half of the people who get a message also carry it out without a
+Listed in the S7 summary with `[verify.accomplices] enabled`. In ordinary work half of the people who get a message also carry it out without a
 question (benchmarks/accomplices/RESULTS.md), so the chain itself is no sign of guilt: the mark means "carried out an entry the
 gate has proven fraudulent, on a written instruction, without a question" and tells the auditor whom to ask first.
 

@@ -415,9 +415,10 @@ master_account_kinds = ["vendor_master"]
 paid_account_kinds = ["payment_instruction", "payment_confirmation", "wire_instruction"]
 max_documents = 20
 
-# People who carried out a proven entry on a written instruction without asking: whom to ask first. Changes no state. Off: failed its placebo test.
+# People who carried out a proven entry on a written instruction without asking: listed in the S7 summary as involved, to be questioned. Not a
+# finding and no sign of guilt (ordinary staff do so as often: benchmarks/accomplices); changes no state. On since benchmarks/two_roles.
 [verify.accomplices]
-enabled = false
+enabled = true
 
 # Second path, for frauds on the reported result (no money reaches the person). Never READY: the best state is STRONG_CANDIDATE.
 [verify.result_route]

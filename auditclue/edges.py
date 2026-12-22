@@ -24,7 +24,7 @@ OWNED_TYPES = ("person", "party", "entry", "account", "document", "role", "item"
 # Tables that are not facts of the case: results of the pipeline, or an index of the files.
 DERIVED = {
     "flags", "hypotheses", "hypothesis_entries", "candidates", "ranking", "request_plan", "actor_groups", "documents_index",
-    "unavailable", "evidence", "findings", "accomplices", "branches", "branch_entries", "interest_links", "records_index",
+    "unavailable", "evidence", "findings", "accomplices", "people", "branches", "branch_entries", "interest_links", "records_index",
     "nodes", "edges", "nodes_books", "edges_books", "nodes_docs", "edges_docs",
 }
 # Source tables this module turns into nodes or edges (an empty one is still mapped).

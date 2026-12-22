@@ -40,7 +40,7 @@ def _declared() -> str:
 def build_hypotheses(db: chs.Session) -> dict:
     checks = CheckList("S3")
     summary: dict = {"status": "running", "tables": {}, "metrics": {}}
-    for table in (*OUTPUT_TABLES, "evidence", "findings", "accomplices"):
+    for table in (*OUTPUT_TABLES, "evidence", "findings", "accomplices", "people"):
         db.query(f"DROP TABLE IF EXISTS {table}")
 
     db.query(

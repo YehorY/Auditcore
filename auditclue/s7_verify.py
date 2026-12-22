@@ -30,7 +30,7 @@ from collections import defaultdict
 
 from chdb import session as chs
 
-from auditclue import accomplices
+from auditclue import accomplices, people
 from auditclue.case_config import CaseConfig
 from auditclue.actors import build_actor_groups
 from auditclue.checks import CheckList
@@ -39,7 +39,7 @@ from auditclue.feedback import by_person, load as load_feedback
 from auditclue.result_route import examine as examine_result_route
 from auditclue.sql import columns, quote, rows, table_exists
 
-OUTPUT_TABLES = ("evidence", "findings", accomplices.TABLE)
+OUTPUT_TABLES = ("evidence", "findings", accomplices.TABLE, people.TABLE)
 # Document evidence fields that establish an objective documentary contradiction (not merely a routine workflow role)
 CONTRADICTION_FIELDS = {
     "account", "address", "registry", "off_master_account", "claim_above_receipt",
@@ -817,6 +817,10 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
     # Possible accomplices of the proven people: a separate table that changes nothing above (accomplices.py)
     shown = bool(params.get("accomplices", {}).get("enabled", False))  # in the summary; the follow-up requests of S4 only need the table
     possible = accomplices.mark(db, findings if shown or cfg.prioritize.get("accomplice_followups", False) else [], {pid: p["name"] for pid, p in persons.items()})
+    # The order in which to look at the people: read by a person, changes nothing above (people.py)
+    order = people.rank(db, control_roles, {r.removeprefix("doc:") for r in ACTIVE_ARRANGEMENT_ROLES}, {pid: p["name"] for pid, p in persons.items()})
+    state_of = {f["person_id"]: f["state"] for f in sorted(findings, key=lambda f: ("SUSPICION", "STRONG_CANDIDATE", "READY_FOR_REVIEW").index(f["state"])
+                                                           if f["state"] in ("STRONG_CANDIDATE", "READY_FOR_REVIEW") else -1)}
     ready = [f for f in findings if f["state"] == "READY_FOR_REVIEW"]
     strong = [f for f in findings if f["state"] == "STRONG_CANDIDATE"]
     held_ids = {d for ds in docs_by_entry.values() for d in ds}
@@ -828,7 +832,7 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
     checks.warn("hypotheses_with_documents", True, f"{len(covered)} of {len(hyps)} hypotheses have a document of ours")
     summary = {
         "status": "running",
-        "tables": {"evidence": len(evidence), "findings": len(findings), accomplices.TABLE: len(possible)},
+        "tables": {"evidence": len(evidence), "findings": len(findings), accomplices.TABLE: len(possible), people.TABLE: len(order)},
         "metrics": {
             "findings": len(findings),
             "ready_for_review": len(ready),
@@ -836,6 +840,7 @@ def verify(db: chs.Session, cfg: CaseConfig, dataset: str = "practice") -> dict:
             "strong_candidates": len(strong),
             "strong_persons": sorted({f["person_id"] for f in strong}),
             "possible_accomplices": [{k: a[k] for k in ("person_id", "name", "source_id", "instructed_by", "entries", "link", "note")} for a in possible if shown],
+            "review_order": [{**{k: x[k] for k in ("place", "person_id", "name", "closer_to", "signs", "lead")}, "state": state_of.get(x["person_id"], "")} for x in order[:20]],
             "hypotheses_with_findings": len(covered),
             "failed_checks": _count_failures(findings),
             "feedback": _evaluate(findings, feedback, persons),
